@@ -8,6 +8,19 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] - 2026-12-15
+
+The third beta: the gateway is now tested against HashiCorp Vault as well as uBixVault,
+the Helm chart has been installed on a real cluster, and the Go tests run on Windows. No
+new configuration and no new dependency. It has still had no independent security review.
+
+### Changed
+
+- `/readyz` counts a HashiCorp Vault standby (HTTP 429 from `sys/health`) or
+  performance standby (473) as healthy, since both serve client requests. A
+  disaster-recovery secondary (472), an uninitialised node (501) and a sealed node (503)
+  are not ready. Before, any status other than 200 was not ready.
+
 ### Fixed
 
 - The Go tests pass on Windows. A `.gitattributes` keeps LF line endings in every checkout,
@@ -15,12 +28,18 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ### Documentation
 
+- `docs/vault.md`: using the gateway with HashiCorp Vault, and what the CI job against a
+  dev-mode HashiCorp Vault 1.18 covers (AppRole login, KV v2 reads, token renewal, a
+  database lease and its revoke). The README no longer says the gateway is tested against
+  uBixVault only.
 - README: the Platforms row says what has been tried on Windows and what differs there (no
-  `SIGHUP` reload; the audit file takes its directory's access list).
+  `SIGHUP` reload; the audit file takes its directory's access list). A weekly workflow
+  builds the gateway and runs its Go tests on Windows.
 - `docs/kubernetes-trial.md`: a recipe for a throwaway install of the Helm chart on a real
   cluster, written after installing the published `0.1.0-beta.2` image on k3s (the chart
   needed no changes). It explains why static token mode cannot be used in a pod and what
   to run in its place.
+- `docs/brand/`: the uBixGate icon, logo and social preview.
 
 ## [0.1.0-beta.2] - 2026-11-20
 
