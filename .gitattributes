@@ -1,0 +1,3 @@
+# Keep LF on every platform: Windows checkouts would otherwise convert text files to CRLF,
+# which breaks tests that compare against fixture text.
+* text=auto eol=lf
