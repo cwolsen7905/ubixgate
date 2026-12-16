@@ -39,7 +39,7 @@ creates a GitHub Release holding:
 | Asset | What it is |
 |---|---|
 | `ubixgate-<tag>-<os>-<arch>.tar.gz` | Linux and macOS, amd64 and arm64: the binary, `LICENSE` and `README.md` |
-| `ubixgate-<tag>-windows-<arch>.zip` | The same for Windows, amd64 and arm64 (built, not tested) |
+| `ubixgate-<tag>-windows-<arch>.zip` | The same for Windows, amd64 and arm64 (Go tests run on Windows weekly; no deployment tried) |
 | `SHA256SUMS` | SHA-256 of every archive |
 | `SHA256SUMS.sigstore.json` | A keyless cosign signature bundle for `SHA256SUMS` |
 
