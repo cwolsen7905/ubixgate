@@ -8,6 +8,11 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+### Changed
+
+- `docs/brand/logo.png` and `social-preview.png` are rendered in IBM Plex Sans, the
+  family typeface; they had been rendered with a Helvetica fallback.
+
 ## [0.1.0-beta.3] - 2026-12-15
 
 The third beta: the gateway is now tested against HashiCorp Vault as well as uBixVault,
