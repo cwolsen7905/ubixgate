@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -66,7 +67,8 @@ func TestOpenFileAppendsWithPrivateMode(t *testing.T) {
 	if strings.Count(string(b), "\n") != 2 {
 		t.Errorf("file = %q", b)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+	// Windows has no Unix modes: the file takes its directory's ACL (see the README).
+	if fi, _ := os.Stat(p); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v", fi.Mode().Perm())
 	}
 }

@@ -8,8 +8,15 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Go tests pass on Windows. A `.gitattributes` keeps LF line endings in every checkout,
+  and the audit file's 0600 mode is checked only where Unix modes exist.
+
 ### Documentation
 
+- README: the Platforms row says what has been tried on Windows and what differs there (no
+  `SIGHUP` reload; the audit file takes its directory's access list).
 - `docs/kubernetes-trial.md`: a recipe for a throwaway install of the Helm chart on a real
   cluster, written after installing the published `0.1.0-beta.2` image on k3s (the chart
   needed no changes). It explains why static token mode cannot be used in a pod and what

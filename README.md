@@ -429,7 +429,7 @@ policy allows can still do everything that call can do.
 | Requests to the client | Elicitation, sampling and roots pass through only between a 2026-07-28 client and a 2026-07-28 upstream, when a rule allows them. Clients and upstreams on 2025-11-25 are refused them. Without a shared `request_state_key_file`, a retry must reach the same replica |
 | Identity | OIDC JWTs. No SAML or SCIM |
 | Not included | Admin UI, multi-tenancy, response filtering, plugins, rate limiting beyond the per-user limit |
-| Platforms | Linux and macOS are tested. Windows builds and is untested |
+| Platforms | Linux and macOS are tested. On Windows the gateway builds and its Go tests pass in a weekly workflow, but no deployment has been tried. Two differences there: `SIGHUP` reload does not exist, so a policy change needs a restart, and the audit file is not made private (it takes its directory's access list, so restrict that directory) |
 
 ## Develop
 
