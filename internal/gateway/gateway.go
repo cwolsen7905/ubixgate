@@ -278,7 +278,8 @@ func (g *Gateway) call(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallT
 
 	rec.Decision, rec.Rule = string(policy.Allow), dec.Rule
 	rec.Args = g.opts.Redactor.Redact(args, dec.AuditArgs)
-	res, err := r.up.Call(ctx, p.User, params)
+	rec.ForwardedGroups = r.up.Forwarded(p.Groups)
+	res, err := r.up.Call(ctx, p.User, p.Groups, params)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		rec.Status, rec.Reason = audit.StatusTimeout, "upstream did not answer in time"

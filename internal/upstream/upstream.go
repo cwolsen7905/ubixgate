@@ -98,8 +98,9 @@ func (u *Upstream) Refresh(ctx context.Context) error {
 // returned are transport, credential or protocol failures; a tool that ran and failed
 // comes back as a result with IsError set. A result that asks for client input is
 // returned as is (NeedsInput), for the gateway to decide on.
-func (u *Upstream) Call(ctx context.Context, user string, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
-	ctx, cancel := context.WithTimeout(context.WithValue(ctx, callerKey{}, user), u.cfg.Timeout)
+func (u *Upstream) Call(ctx context.Context, user string, groups []string, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	ctx = context.WithValue(context.WithValue(ctx, callerKey{}, user), groupsKey{}, groups)
+	ctx, cancel := context.WithTimeout(ctx, u.cfg.Timeout)
 	defer cancel()
 	if cr := u.cfg.Credential; cr != nil && u.cfg.Transport == "http" {
 		// Fetch now so a Vault failure is reported as such, not as a transport error.
@@ -205,7 +206,8 @@ func (u *Upstream) ensure(ctx context.Context) (*mcp.ClientSession, error) {
 func (u *Upstream) transport(ctx context.Context) (mcp.Transport, time.Time, string, error) {
 	switch u.cfg.Transport {
 	case "http":
-		hc := &http.Client{Transport: &credTransport{base: http.DefaultTransport, creds: u.creds, cred: u.cfg.Credential}}
+		hc := &http.Client{Transport: &credTransport{base: http.DefaultTransport, creds: u.creds,
+			cred: u.cfg.Credential, fwd: u.cfg.ForwardGroups}}
 		return &mcp.StreamableClientTransport{Endpoint: u.cfg.URL, HTTPClient: hc, DisableStandaloneSSE: true}, time.Time{}, "", nil
 	case "stdio":
 		cmd := exec.Command(u.cfg.Command[0], u.cfg.Command[1:]...)
@@ -264,6 +266,17 @@ func (u *Upstream) PerUser() bool { return u.cfg.Credential != nil && u.cfg.Cred
 // HTTP requests of that call carry the context.
 type callerKey struct{}
 
+// groupsKey carries the caller's groups on a call, for forward_groups.
+type groupsKey struct{}
+
+// Forwarded is the part of groups this upstream is sent; none without forward_groups.
+func (u *Upstream) Forwarded(groups []string) []string {
+	if u.cfg.ForwardGroups == nil {
+		return nil
+	}
+	return u.cfg.ForwardGroups.Pick(groups)
+}
+
 var userRE = regexp.MustCompile(`^[A-Za-z0-9@._+-]+$`)
 
 // credFor picks the credential for a request: a per-user one for a call, resolved for
@@ -293,12 +306,21 @@ type credTransport struct {
 	base  http.RoundTripper
 	creds *secrets.Cache
 	cred  *config.Credential
+	fwd   *config.ForwardGroups
 }
 
 func (t *credTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Pass the trace on: W3C trace context only, never the caller's token.
 	req = req.Clone(req.Context())
 	otel.GetTextMapPropagator().Inject(req.Context(), propagation.HeaderCarrier(req.Header))
+	if t.fwd != nil {
+		// Only the gateway sets this header, and only on a call, with the allowed groups.
+		req.Header.Del(t.fwd.Header)
+		groups, _ := req.Context().Value(groupsKey{}).([]string)
+		if pick := t.fwd.Pick(groups); len(pick) > 0 {
+			req.Header.Set(t.fwd.Header, strings.Join(pick, ","))
+		}
+	}
 	if t.cred == nil {
 		return t.base.RoundTrip(req)
 	}

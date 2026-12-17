@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +72,35 @@ type Upstream struct {
 	Env        map[string]string `yaml:"env"`
 	Timeout    time.Duration     `yaml:"timeout"` // per call; default 60s
 	Credential *Credential       `yaml:"credential"`
+	// ForwardGroups passes some of the caller's groups to an http upstream on each call.
+	ForwardGroups *ForwardGroups `yaml:"forward_groups"`
+}
+
+// ForwardGroups names the header that carries the caller's groups upstream and the
+// groups allowed into it. Only listed groups go; a pattern ending in "*" is a prefix.
+type ForwardGroups struct {
+	Header string   `yaml:"header"`
+	Only   []string `yaml:"only"`
+}
+
+// Pick returns the caller's groups that may be forwarded, sorted and without repeats. A
+// group that could break the comma-separated list (a comma, a space, a control
+// character) is never forwarded.
+func (f *ForwardGroups) Pick(groups []string) []string {
+	var out []string
+	for _, g := range groups {
+		if g == "" || strings.ContainsFunc(g, func(r rune) bool { return r <= ' ' || r == ',' || r == 0x7f }) {
+			continue
+		}
+		for _, p := range f.Only {
+			if g == p || (strings.HasSuffix(p, "*") && strings.HasPrefix(g, strings.TrimSuffix(p, "*"))) {
+				out = append(out, g)
+				break
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // Credential is where an upstream's secret lives in Vault and how it is attached.
@@ -84,6 +115,9 @@ type Credential struct {
 	// connect and list tools, never for a call.
 	CatalogPath string `yaml:"catalog_path"`
 }
+
+// headerRE is an HTTP header name (RFC 9110 token characters).
+var headerRE = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 
 // PerUser reports whether each caller's calls use their own secret.
 func (c *Credential) PerUser() bool { return strings.Contains(c.Path, "{user}") }
@@ -258,6 +292,27 @@ func (c *Config) validate() error {
 				bad("%s: a per-user credential needs catalog_path, without {user}, to list tools", where)
 			case !cr.PerUser() && cr.CatalogPath != "":
 				bad("%s: catalog_path is only for a per-user credential path", where)
+			}
+		}
+		if f := u.ForwardGroups; f != nil {
+			h := http.CanonicalHeaderKey(f.Header)
+			switch {
+			case u.Transport != "http":
+				bad("%s: forward_groups needs an http upstream", where)
+			case u.Credential == nil:
+				// The upstream must be able to tell the gateway's header from anyone else's.
+				bad("%s: forward_groups needs a credential, so the upstream can trust the header", where)
+			case !headerRE.MatchString(f.Header):
+				bad("%s: forward_groups.header must be a header name", where)
+			case h == "Authorization" || h == "Cookie" || h == "Host" || h == http.CanonicalHeaderKey(u.Credential.Header):
+				bad("%s: forward_groups.header may not be %s", where, f.Header)
+			case len(f.Only) == 0:
+				bad("%s: forward_groups.only must list the groups to forward", where)
+			}
+			for _, p := range f.Only {
+				if p == "" || p == "*" || strings.Contains(strings.TrimSuffix(p, "*"), "*") {
+					bad("%s: forward_groups.only: %q must be a group, or a prefix ending in *", where, p)
+				}
 			}
 		}
 	}

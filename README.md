@@ -54,7 +54,8 @@ For each `tools/call`, in one place:
    `denied by rule contractors-no-writes`. A per-user call limit applies here too.
 4. **Inject and forward.** The upstream's credential is read from Vault (cached briefly)
    and attached: as a header for HTTP upstreams, as an environment variable when a stdio
-   upstream is started. **The caller's own token is never sent upstream.**
+   upstream is started. **The caller's own token is never sent upstream.** An HTTP
+   upstream may also be sent some of the caller's groups (see "Forwarding groups").
 5. **Audit.** Exactly one record per call, whatever the outcome.
 
 `tools/list` runs authentication and the policy too: each caller gets only the tools some
@@ -160,6 +161,7 @@ upstreams:
     url: http://tickets:9000/mcp
     credential: { path: secret/data/mcp/tickets, field: token, format: "Bearer {value}", ttl: 60s }
     # per user: credential: { path: "secret/data/mcp/tickets/{user}", catalog_path: secret/data/mcp/tickets, ... }
+    # forward_groups: { header: X-Caller-Groups, only: [support, "team:*"] }   # see "Forwarding groups"
   - name: shepherd
     transport: stdio
     command: [shepherd, mcp]
@@ -189,6 +191,33 @@ one session, opened with that shared secret, and every user's calls arrive on it
 with that user's own token. One that ties a session to the user who opened it will
 reject the calls. A stdio upstream cannot have a per-user credential, since one process
 serves every caller.
+
+### Forwarding groups
+
+An HTTP upstream that decides for itself what each caller may see (a document search that
+filters by permission, for example) needs to know the caller's groups. `forward_groups`
+sends them on every tool call, as one comma-separated header:
+
+```yaml
+  - name: handbook
+    transport: http
+    url: http://collie:8000/mcp
+    credential: { path: secret/data/mcp/collie, field: token, header: Authorization, format: "Bearer {value}" }
+    forward_groups: { header: X-Ubixcollie-Access, only: [hr, payroll, "team:*"] }
+```
+
+Only groups on the `only` list go, so group names an upstream has no business seeing stay
+in the gateway; an entry ending in `*` allows a prefix, and `"*"` alone (every group) is
+refused. A group with a comma, a space or a control character is never sent, since it
+could change the list. The header is removed from every other request to that upstream,
+and the gateway never passes on one from a client. Tools are listed without it.
+
+The upstream can only trust the header if it can tell the gateway from anyone else, so
+`forward_groups` needs a `credential`, and the header may not be `Authorization`, `Cookie`,
+`Host` or the credential's own header. The upstream should reject a request without the
+credential: then a caller who reaches it directly cannot claim groups.
+[uBixCollie](https://github.com/ubixsys/ubixcollie) checks both, with the credential as
+its gateway token. The audit record lists what was sent in `forwarded_groups`.
 
 Keep upstream names short: some clients limit tool names to 64 characters, and the prefix
 counts.
@@ -295,6 +324,7 @@ One JSON object per line. Field names are a versioned interface.
 |---|---|
 | `time`, `request_id` | When, and an ID also returned to the client in the result's `_meta` |
 | `user`, `groups`, `client` | From the token. `client` comes from a signed claim |
+| `forwarded_groups` | The groups sent to the upstream under `forward_groups`; absent when none were |
 | `client_declared` | What the client says it is. Recorded, never trusted |
 | `server`, `tool` | The upstream and the full tool name |
 | `client_request` | Set on the record for an upstream's request to the client: `elicitation`, `sampling` or `roots`. It shares the `request_id` of the call that made it |

@@ -36,21 +36,23 @@ const (
 
 // Record is one audit line. Field names are a public interface (docs/VERSIONING.md).
 type Record struct {
-	Time           time.Time      `json:"time"`
-	RequestID      string         `json:"request_id"`
-	User           string         `json:"user"`
-	Groups         []string       `json:"groups,omitempty"`
-	Client         string         `json:"client,omitempty"`
-	ClientDeclared string         `json:"client_declared,omitempty"`
-	Server         string         `json:"server,omitempty"`
-	Tool           string         `json:"tool"`
-	ClientRequest  string         `json:"client_request,omitempty"` // sampling, elicitation or roots; empty for the call itself
-	Decision       string         `json:"decision"`
-	Rule           string         `json:"rule"`
-	Status         string         `json:"status"`
-	Reason         string         `json:"reason,omitempty"`
-	LatencyMS      int64          `json:"latency_ms"`
-	Args           map[string]any `json:"args,omitempty"`
+	Time      time.Time `json:"time"`
+	RequestID string    `json:"request_id"`
+	User      string    `json:"user"`
+	Groups    []string  `json:"groups,omitempty"`
+	// ForwardedGroups are the groups sent to the upstream under forward_groups.
+	ForwardedGroups []string       `json:"forwarded_groups,omitempty"`
+	Client          string         `json:"client,omitempty"`
+	ClientDeclared  string         `json:"client_declared,omitempty"`
+	Server          string         `json:"server,omitempty"`
+	Tool            string         `json:"tool"`
+	ClientRequest   string         `json:"client_request,omitempty"` // sampling, elicitation or roots; empty for the call itself
+	Decision        string         `json:"decision"`
+	Rule            string         `json:"rule"`
+	Status          string         `json:"status"`
+	Reason          string         `json:"reason,omitempty"`
+	LatencyMS       int64          `json:"latency_ms"`
+	Args            map[string]any `json:"args,omitempty"`
 	// Chain is set by a chained sink, always as the last field: the HMAC of the previous
 	// record's chain and this line without it. See Verify.
 	Chain string `json:"chain,omitempty"`
