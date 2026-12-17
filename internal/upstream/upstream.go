@@ -47,6 +47,7 @@ type Upstream struct {
 	credExp  time.Time        // stdio: when the credential the process was started with expires
 	lease    string           // stdio: the dynamic secret lease the process holds, released when it stops
 	users    map[string]*proc // stdio with a per-user credential: each caller's own process
+	closed   bool             // set by Close: no more per-user processes start
 }
 
 // proc is one caller's process on a per-user stdio upstream. calls and used are guarded
@@ -172,6 +173,10 @@ func (u *Upstream) perUser(ctx context.Context, user string, groups []string, pa
 	limit, idle := cmp.Or(u.cfg.MaxProcesses, 10), cmp.Or(u.cfg.IdleTimeout, 10*time.Minute)
 	var stop []*Upstream
 	u.mu.Lock()
+	if u.closed {
+		u.mu.Unlock()
+		return nil, errors.New("upstream is shutting down")
+	}
 	lru := ""
 	for name, p := range u.users {
 		switch {
@@ -327,7 +332,7 @@ func (u *Upstream) Close() error {
 	s, held := u.session, u.lease
 	u.session, u.lease = nil, ""
 	users := u.users
-	u.users = nil
+	u.users, u.closed = nil, true
 	u.mu.Unlock()
 	for _, p := range users {
 		_ = p.up.Close()

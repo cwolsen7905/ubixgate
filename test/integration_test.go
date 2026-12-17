@@ -87,7 +87,7 @@ policy:
     - name: personal-stdio
       effect: allow
       when: { groups: [personal] }
-      server: ownstdio
+      server: "*stdio"
       tools: ["*"]
     - name: alice-confirms-closes
       effect: allow
@@ -162,9 +162,16 @@ upstreams:
     env: { %s: "1" }
     credential: { path: "secret/data/mcp/ownstdio/{user}", catalog_path: secret/data/mcp/stdio, field: token, env: STDIO_TOKEN }
     max_processes: 1
+  - name: idlestdio
+    transport: stdio
+    command: [%q]
+    env: { %s: "1" }
+    credential: { path: "secret/data/mcp/ownstdio/{user}", catalog_path: secret/data/mcp/stdio, field: token, env: STDIO_TOKEN }
+    max_processes: 2
+    idle_timeout: 1s
 audit: { sink: file, path: %s, chain_key_file: %s }
 `, e.url, e.idp.Issuer, e.idp.JWKSURL(), e.vault.Server.URL, write("role", e.vault.RoleID),
-		write("secret", e.vault.SecretID), up.URL, mine.URL, exe, stdioEnv, exe, stdioEnv, e.audit, write("chain", chainKey)) + policyYAML
+		write("secret", e.vault.SecretID), up.URL, mine.URL, exe, stdioEnv, exe, stdioEnv, exe, stdioEnv, e.audit, write("chain", chainKey)) + policyYAML
 	cfg, err := config.Parse([]byte(cfgYAML))
 	if err != nil {
 		t.Fatal(err)
@@ -678,6 +685,35 @@ func TestPerUserStdio(t *testing.T) {
 	recs := readAudit(t, e.audit)
 	if last := recs[len(recs)-1]; last.Status != "denied" || last.Reason != "credential_unavailable" {
 		t.Errorf("dave's record: %+v", last)
+	}
+}
+
+// A caller's process idle past idle_timeout is stopped at the next call, even with room
+// to spare; a process with a call in flight is never stopped, and a new caller at the
+// limit with every process busy is refused.
+func TestPerUserStdioLimits(t *testing.T) {
+	e := start(t, nil)
+	carol := e.connect(t, e.token("carol", "personal"), "")
+	erin := e.connect(t, e.token("erin", "personal"), "")
+	first, _ := call(t, carol, "idlestdio__pid", nil)
+	time.Sleep(1200 * time.Millisecond)
+	call(t, erin, "idlestdio__pid", nil) // finds carol's process idle and stops it
+	if again, _ := call(t, carol, "idlestdio__pid", nil); again == first {
+		t.Errorf("carol's idle process %s was not stopped", first)
+	}
+
+	done := make(chan string)
+	go func() {
+		text, _ := call(t, carol, "ownstdio__wait", map[string]any{"ms": 1500})
+		done <- text
+	}()
+	time.Sleep(500 * time.Millisecond) // carol's call is in flight on the only process
+	if text, isErr := call(t, erin, "ownstdio__pid", nil); !isErr || text != "upstream error" {
+		t.Errorf("erin at the limit: %q", text)
+	}
+	busy := <-done
+	if after, _ := call(t, carol, "ownstdio__pid", nil); busy == "" || strings.Contains(busy, "error") || after != busy {
+		t.Errorf("carol's process: %q during the call, %q after; it must not be stopped", busy, after)
 	}
 }
 
