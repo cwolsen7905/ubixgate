@@ -84,6 +84,12 @@ policy:
       when: { groups: [personal] }
       server: mine
       tools: ["*"]
+    - name: trial-no-personal-lists
+      effect: deny
+      shadow: true
+      when: { users: [carol@example.com] }
+      server: mine
+      tools: [ticket_list]
     - name: alice-confirms-closes
       effect: allow
       when: { users: [alice@example.com] }
@@ -629,6 +635,20 @@ func TestForwardGroups(t *testing.T) {
 		!slices.Equal(recs[1].ForwardedGroups, []string{"personal"}) ||
 		recs[2].Reason != "credential_unavailable" || recs[2].ForwardedGroups != nil {
 		t.Errorf("audit forwarded_groups = %+v", recs)
+	}
+}
+
+// A shadow rule lets the call through and names itself in the audit record.
+func TestShadowRule(t *testing.T) {
+	e := start(t, nil)
+	carol := e.connect(t, e.token("carol", "personal"), "")
+	if _, isErr := call(t, carol, "mine__ticket_list", map[string]any{"project": "myorg/web"}); isErr {
+		t.Fatal("a shadow rule blocked the call")
+	}
+	recs := readAudit(t, e.audit)
+	if len(recs) != 1 || recs[0].Decision != "allow" || recs[0].Rule != "personal-tickets" ||
+		recs[0].ShadowRule != "trial-no-personal-lists" || recs[0].Status != "ok" {
+		t.Errorf("audit = %+v", recs)
 	}
 }
 

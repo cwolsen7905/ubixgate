@@ -4,6 +4,10 @@
 // matches decides. If nothing matches, the call is denied by the built-in rule
 // "default-deny". A rule matches when every field it sets matches.
 //
+// A deny rule with shadow set decides nothing: it is checked on every call, and the first
+// one that matches is reported in Decision.Shadow, so a new rule can be tried against real
+// traffic before it is enforced.
+//
 // Globs use path.Match: "*" matches any run of characters except "/", "?" one
 // character, and "[...]" a character class. Globs match the raw string. An upstream that
 // normalises its input differently (for example "myorg/.." to "") can defeat an argument
@@ -60,6 +64,7 @@ type Decision struct {
 	Effect    Effect
 	Rule      string
 	AuditArgs []string
+	Shadow    string // the shadow rule that would have denied the request, if any
 }
 
 // Allowed reports whether the decision permits the call.
@@ -93,11 +98,13 @@ type Rule struct {
 	// ClientRequests makes the rule apply to these kinds of upstream requests to the
 	// caller's client, and not to tool calls. Without it, a rule applies only to calls.
 	ClientRequests []string `yaml:"client_requests"`
+	// Shadow makes a deny rule report a match instead of denying.
+	Shadow bool `yaml:"shadow"`
 }
 
 // Rules is a validated rule list. It implements Decider.
 type Rules struct {
-	deny, allow []Rule
+	deny, allow, shadow []Rule
 }
 
 var _ Decider = (*Rules)(nil)
@@ -150,9 +157,14 @@ func New(rules []Rule, servers []string) (*Rules, error) {
 				bad("client_requests: %q is not one of %v", k, ClientRequestKinds)
 			}
 		}
-		if rule.Effect == Deny {
+		switch {
+		case rule.Shadow && rule.Effect != Deny:
+			bad("shadow is only for deny rules")
+		case rule.Shadow:
+			r.shadow = append(r.shadow, rule)
+		case rule.Effect == Deny:
 			r.deny = append(r.deny, rule)
-		} else {
+		default:
 			r.allow = append(r.allow, rule)
 		}
 	}
@@ -164,17 +176,28 @@ func New(rules []Rule, servers []string) (*Rules, error) {
 
 // Decide evaluates req: deny rules first, then allow rules, first match wins.
 func (r *Rules) Decide(_ context.Context, req Request) (Decision, error) {
+	d := r.decide(req)
+	for _, rule := range r.shadow {
+		if rule.decides(req) {
+			d.Shadow = rule.Name
+			break
+		}
+	}
+	return d, nil
+}
+
+func (r *Rules) decide(req Request) Decision {
 	for _, rule := range r.deny {
 		if rule.decides(req) {
-			return Decision{Effect: Deny, Rule: rule.Name}, nil
+			return Decision{Effect: Deny, Rule: rule.Name}
 		}
 	}
 	for _, rule := range r.allow {
 		if rule.decides(req) {
-			return Decision{Effect: Allow, Rule: rule.Name, AuditArgs: rule.AuditArgs}, nil
+			return Decision{Effect: Allow, Rule: rule.Name, AuditArgs: rule.AuditArgs}
 		}
 	}
-	return Decision{Effect: Deny, Rule: DefaultDeny}, nil
+	return Decision{Effect: Deny, Rule: DefaultDeny}
 }
 
 // decides reports whether the rule matches req, kind of request included.

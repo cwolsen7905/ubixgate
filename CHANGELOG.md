@@ -8,6 +8,18 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+### Added
+
+- Shadow rules: a deny rule with `shadow: true` is checked on every call but decides
+  nothing. When it matches, the audit record names it and a metric counts it, so a rule can
+  be tried on real traffic before it is enforced. `policy explain` reports it too.
+
+### Interface changes
+
+- Config: `shadow` on a policy rule (deny rules only).
+- Audit records gain `shadow_rule`, omitted when empty.
+- Metrics: `ubixgate_shadow_matches_total{rule}`.
+
 ## [0.1.0-beta.4] - 2026-12-17
 
 ### Added

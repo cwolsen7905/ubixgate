@@ -225,6 +225,9 @@ func (g *Gateway) call(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallT
 		g.write(rec)
 		g.opts.Metrics.Calls.WithLabelValues(rec.Server, rec.Decision, rec.Status).Inc()
 		g.opts.Metrics.CallDuration.WithLabelValues(rec.Server).Observe(time.Since(start).Seconds())
+		if rec.ShadowRule != "" {
+			g.opts.Metrics.ShadowHits.WithLabelValues(rec.ShadowRule).Inc()
+		}
 		if res.Meta == nil {
 			res.Meta = mcp.Meta{}
 		}
@@ -250,6 +253,7 @@ func (g *Gateway) call(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallT
 	r, known := g.lookup(req.Params.Name)
 	_, pspan := ops.Tracer().Start(ctx, "policy")
 	dec, shown := Decide(ctx, g.decider(), pr, known)
+	rec.ShadowRule = dec.Shadow
 	pspan.SetAttributes(attribute.String("ubixgate.decision", string(dec.Effect)), attribute.String("ubixgate.rule", dec.Rule))
 	pspan.End()
 	if !dec.Allowed() {
