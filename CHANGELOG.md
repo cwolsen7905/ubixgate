@@ -8,6 +8,11 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+## [0.2.0-beta.1] - 2026-12-17
+
+The minor number moves because this beta adds capability: per-user stdio credentials
+and shadow rules. Existing configs keep working unchanged.
+
 ### Added
 
 - Per-user credentials on stdio upstreams. Each caller gets a process of their own,
