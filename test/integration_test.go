@@ -84,6 +84,11 @@ policy:
       when: { groups: [personal] }
       server: mine
       tools: ["*"]
+    - name: personal-stdio
+      effect: allow
+      when: { groups: [personal] }
+      server: ownstdio
+      tools: ["*"]
     - name: alice-confirms-closes
       effect: allow
       when: { users: [alice@example.com] }
@@ -105,6 +110,8 @@ func start(t *testing.T, ticketVersions []string) *env {
 	e.vault.Put("secret/data/mcp/mine/carol@example.com", map[string]any{"token": "carol-own-token"})
 	e.vault.Put("secret/data/mcp/mine/erin@example.com", map[string]any{"token": "erin-own-token"})
 	e.vault.Put("secret/data/mcp/shared@example.com", map[string]any{"token": "svc-secret-1"})
+	e.vault.Put("secret/data/mcp/ownstdio/carol@example.com", map[string]any{"token": "carol-stdio"})
+	e.vault.Put("secret/data/mcp/ownstdio/erin@example.com", map[string]any{"token": "erin-stdio"})
 	up := httptest.NewServer(e.tickets.Handler())
 	t.Cleanup(up.Close)
 	// The per-user upstream keeps MCP sessions, as many 2025-11-25 servers do.
@@ -149,9 +156,15 @@ upstreams:
     command: [%q]
     env: { %s: "1" }
     credential: { path: secret/data/mcp/stdio, field: token, env: STDIO_TOKEN }
+  - name: ownstdio
+    transport: stdio
+    command: [%q]
+    env: { %s: "1" }
+    credential: { path: "secret/data/mcp/ownstdio/{user}", catalog_path: secret/data/mcp/stdio, field: token, env: STDIO_TOKEN }
+    max_processes: 1
 audit: { sink: file, path: %s, chain_key_file: %s }
 `, e.url, e.idp.Issuer, e.idp.JWKSURL(), e.vault.Server.URL, write("role", e.vault.RoleID),
-		write("secret", e.vault.SecretID), up.URL, mine.URL, exe, stdioEnv, e.audit, write("chain", chainKey)) + policyYAML
+		write("secret", e.vault.SecretID), up.URL, mine.URL, exe, stdioEnv, exe, stdioEnv, e.audit, write("chain", chainKey)) + policyYAML
 	cfg, err := config.Parse([]byte(cfgYAML))
 	if err != nil {
 		t.Fatal(err)
@@ -629,6 +642,42 @@ func TestForwardGroups(t *testing.T) {
 		!slices.Equal(recs[1].ForwardedGroups, []string{"personal"}) ||
 		recs[2].Reason != "credential_unavailable" || recs[2].ForwardedGroups != nil {
 		t.Errorf("audit forwarded_groups = %+v", recs)
+	}
+}
+
+// A stdio upstream with a per-user credential runs each caller in a process started with
+// their own secret; with max_processes 1, a second caller replaces the first's idle one.
+func TestPerUserStdio(t *testing.T) {
+	e := start(t, nil)
+	pid := func(s *mcp.ClientSession, token string) string {
+		t.Helper()
+		text, isErr := call(t, s, "ownstdio__pid", nil)
+		if env, _ := call(t, s, "ownstdio__env_has", map[string]any{"name": "STDIO_TOKEN", "value": token}); isErr ||
+			!strings.Contains(env, "match=true") {
+			t.Fatalf("call as %s: %q, env %q", token, text, env)
+		}
+		return text
+	}
+	carol := e.connect(t, e.token("carol", "personal"), "")
+	erin := e.connect(t, e.token("erin", "personal"), "")
+	// The catalog process, started with catalog_path, lists the tools.
+	if got := toolNames(t, carol); !slices.Contains(got, "ownstdio__pid") {
+		t.Fatalf("tools = %v", got)
+	}
+	c1, c2 := pid(carol, "carol-stdio"), pid(carol, "carol-stdio")
+	e1 := pid(erin, "erin-stdio")
+	c3 := pid(carol, "carol-stdio")
+	if c1 != c2 || e1 == c1 || c3 == c1 || c3 == e1 {
+		t.Errorf("pids carol %s %s, erin %s, carol again %s: want one process per caller, at most one at a time", c1, c2, e1, c3)
+	}
+	// dave has no secret: refused before any process starts, and counted as a denial.
+	dave := e.connect(t, e.token("dave", "personal"), "")
+	if text, isErr := call(t, dave, "ownstdio__pid", nil); !isErr || text != "upstream error: credential unavailable" {
+		t.Errorf("dave: %q", text)
+	}
+	recs := readAudit(t, e.audit)
+	if last := recs[len(recs)-1]; last.Status != "denied" || last.Reason != "credential_unavailable" {
+		t.Errorf("dave's record: %+v", last)
 	}
 }
 

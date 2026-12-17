@@ -8,6 +8,18 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+### Added
+
+- Per-user credentials on stdio upstreams. Each caller gets a process of their own,
+  started with their secret; one more process, started with `catalog_path`, lists the
+  tools. `max_processes` (default 10) and `idle_timeout` (default 10m) bound them; when
+  every process is busy a new caller's call fails rather than wait.
+
+### Interface changes
+
+- Config: `max_processes` and `idle_timeout` on a stdio upstream with a per-user
+  credential. A `{user}` credential path is no longer refused on stdio upstreams.
+
 ## [0.1.0-beta.4] - 2026-12-17
 
 ### Added

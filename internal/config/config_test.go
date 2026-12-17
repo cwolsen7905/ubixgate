@@ -71,7 +71,10 @@ func TestParseRejects(t *testing.T) {
 		{"forward nothing listed", "      ttl: 30s", "      ttl: 30s\n    forward_groups: { header: X-G }", "must list the groups"},
 		{"forward every group", "      ttl: 30s", "      ttl: 30s\n    forward_groups: { header: X-G, only: [\"*\"] }", "prefix ending in *"},
 		{"forward star inside", "      ttl: 30s", "      ttl: 30s\n    forward_groups: { header: X-G, only: [\"a*b\"] }", "prefix ending in *"},
-		{"per-user on stdio", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    credential: { path: \"x/{user}\", catalog_path: y, field: t, env: T }", "needs an http upstream"},
+		{"process limits without per-user", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    max_processes: 3", "for a stdio upstream with a per-user credential"},
+		{"process limits on http", "      ttl: 30s", "      ttl: 30s\n    idle_timeout: 5m", "for a stdio upstream with a per-user credential"},
+		{"negative process limit", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    credential: { path: \"x/{user}\", catalog_path: y, field: t, env: T }\n    max_processes: -1", "cannot be negative"},
+		{"per-user stdio needs a catalog", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    credential: { path: \"x/{user}\", field: t, env: T }", "needs catalog_path"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

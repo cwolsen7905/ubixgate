@@ -177,7 +177,7 @@ audit: { sink: file, path: /var/log/ubixgate/audit.jsonl }   # or sink: stdout
 
 ### Per-user credentials
 
-An HTTP upstream's credential path may contain `{user}`. Each call then reads the
+An upstream's credential path may contain `{user}`. Each call then reads the
 caller's own secret (`secret/data/mcp/tickets/alice@example.com`), so the upstream acts
 as, and logs, that person. A caller with no secret there, or whose user name has
 characters other than letters, digits and `@ . _ + -` (or is `.` or `..`), is refused
@@ -189,8 +189,28 @@ exactly, case included: `Alice@example.com` and `alice@example.com` are differen
 upstream's tools, never for a call. An upstream that keeps MCP sessions (2025-11-25) gets
 one session, opened with that shared secret, and every user's calls arrive on it, each
 with that user's own token. One that ties a session to the user who opened it will
-reject the calls. A stdio upstream cannot have a per-user credential, since one process
-serves every caller.
+reject the calls.
+
+A stdio upstream with a per-user credential runs **one process per caller**, started with
+that caller's secret in `credential.env`, so no process ever holds two people's
+credentials. The tools are listed by one more process started with `catalog_path`, which
+takes no calls.
+
+```yaml
+  - name: tracker
+    transport: stdio
+    command: [tracker-mcp]
+    credential: { path: "secret/data/mcp/tracker/{user}", catalog_path: secret/data/mcp/tracker/catalog,
+                  field: token, env: TRACKER_TOKEN }
+    max_processes: 10     # default 10
+    idle_timeout: 10m     # default 10m
+```
+
+A caller's process is stopped once it has been unused for `idle_timeout` (checked when
+the next call arrives) or to make room when `max_processes` are running, the least
+recently used idle one first. When every process has a call in flight, a new caller's
+call fails with `upstream_error` rather than wait. The processes all run as the gateway's
+own operating system user, so they are separated as processes, not by permissions.
 
 ### Forwarding groups
 
@@ -453,7 +473,7 @@ policy allows can still do everything that call can do.
 | Area | State |
 |---|---|
 | Vault servers | Tested against uBixVault (1.7.0, in CI through the Compose demo) and HashiCorp Vault (1.18, in CI against a dev-mode container). The HashiCorp run covers AppRole login, KV v2 reads, token renewal, a database lease and its revoke; the `kubernetes` and `token` logins are tested against fakes only. Other Vault-compatible servers (OpenBao and the like) are untried. See [docs/vault.md](docs/vault.md) |
-| Upstream credentials | One service credential per upstream, or, for HTTP upstreams, one per user read from a `{user}` path, which an administrator stores in Vault for each person. With a service credential, upstream logs see the gateway and the audit log is the per-user record. Exchanging the caller's token at the identity provider for one per upstream (RFC 8693) is not built. stdio upstreams take only a service credential |
+| Upstream credentials | One service credential per upstream, or, for HTTP upstreams, one per user read from a `{user}` path, which an administrator stores in Vault for each person. With a service credential, upstream logs see the gateway and the audit log is the per-user record. Exchanging the caller's token at the identity provider for one per upstream (RFC 8693) is not built. A per-user stdio upstream runs one process per caller, all as the gateway's own OS user |
 | Policy engine | The YAML rules only. The evaluator sits behind one interface so another engine could be added |
 | Leases | A dynamic secret's lease caps the cache, read from the envelope (HashiCorp Vault) or from inside `data` (uBixVault). A lease the gateway stops using is revoked: after the longest upstream timeout when the cache replaces or drops it (an expired value nobody asks for again is dropped within a minute), when a stdio process holding it stops, and at shutdown. A revoke that fails is logged and the lease expires on its own. A gateway that is killed revokes nothing |
 | Requests to the client | Elicitation, sampling and roots pass through only between a 2026-07-28 client and a 2026-07-28 upstream, when a rule allows them. Clients and upstreams on 2025-11-25 are refused them. Without a shared `request_state_key_file`, a retry must reach the same replica |

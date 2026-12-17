@@ -74,6 +74,11 @@ type Upstream struct {
 	Credential *Credential       `yaml:"credential"`
 	// ForwardGroups passes some of the caller's groups to an http upstream on each call.
 	ForwardGroups *ForwardGroups `yaml:"forward_groups"`
+	// MaxProcesses and IdleTimeout bound a stdio upstream with a per-user credential, which
+	// runs one process per caller: at most this many at once (default 10), each stopped
+	// after this long unused (default 10m).
+	MaxProcesses int           `yaml:"max_processes"`
+	IdleTimeout  time.Duration `yaml:"idle_timeout"`
 }
 
 // ForwardGroups names the header that carries the caller's groups upstream and the
@@ -286,13 +291,17 @@ func (c *Config) validate() error {
 				bad("%s: credential.env is for stdio upstreams; use header", where)
 			}
 			switch {
-			case cr.PerUser() && u.Transport != "http":
-				bad("%s: a per-user credential needs an http upstream; one stdio process serves every caller", where)
 			case cr.PerUser() && (cr.CatalogPath == "" || strings.Contains(cr.CatalogPath, "{user}")):
 				bad("%s: a per-user credential needs catalog_path, without {user}, to list tools", where)
 			case !cr.PerUser() && cr.CatalogPath != "":
 				bad("%s: catalog_path is only for a per-user credential path", where)
 			}
+		}
+		switch perUser := u.Credential != nil && u.Credential.PerUser(); {
+		case (u.MaxProcesses != 0 || u.IdleTimeout != 0) && (!perUser || u.Transport != "stdio"):
+			bad("%s: max_processes and idle_timeout are for a stdio upstream with a per-user credential", where)
+		case u.MaxProcesses < 0 || u.IdleTimeout < 0:
+			bad("%s: max_processes and idle_timeout cannot be negative", where)
 		}
 		if f := u.ForwardGroups; f != nil {
 			h := http.CanonicalHeaderKey(f.Header)
