@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +90,18 @@ policy:
       when: { groups: [personal] }
       server: "*stdio"
       tools: ["*"]
+    - name: trial-no-personal-lists
+      effect: deny
+      shadow: true
+      when: { users: [carol@example.com] }
+      server: mine
+      tools: [ticket_list]
+    - name: trial-no-elicitation
+      effect: deny
+      shadow: true
+      server: tickets
+      tools: [ticket_close]
+      client_requests: [elicitation]
     - name: alice-confirms-closes
       effect: allow
       when: { users: [alice@example.com] }
@@ -545,6 +558,39 @@ func TestClientRequests(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("audit:\n got %v\nwant %v", got, want)
 	}
+	// A shadow rule on client requests names itself on their records, and the metric
+	// counts those records too.
+	n := 0
+	for _, r := range readAudit(t, e.audit) {
+		if (r.ClientRequest == "elicitation") != (r.ShadowRule == "trial-no-elicitation") {
+			t.Errorf("record %s/%q has shadow_rule %q", r.User, r.ClientRequest, r.ShadowRule)
+		}
+		if r.ShadowRule != "" {
+			n++
+		}
+	}
+	if got := e.shadowHits(t, "trial-no-elicitation"); n == 0 || got != n {
+		t.Errorf("shadow metric = %d, audit records = %d", got, n)
+	}
+}
+
+// shadowHits reads ubixgate_shadow_matches_total for rule from /metrics.
+func (e *env) shadowHits(t *testing.T, rule string) int {
+	t.Helper()
+	res, err := http.Get(strings.TrimSuffix(e.url, "/mcp") + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	prefix := `ubixgate_shadow_matches_total{rule="` + rule + `"} `
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, prefix); ok {
+			n, _ := strconv.Atoi(v)
+			return n
+		}
+	}
+	return 0
 }
 
 // When one request in a result is denied, none is sent, and the allowed ones are
@@ -744,6 +790,23 @@ func TestPerUserStdioLimits(t *testing.T) {
 	busy := <-done
 	if after, _ := call(t, carol, "ownstdio__pid", nil); busy == "" || strings.Contains(busy, "error") || after != busy {
 		t.Errorf("carol's process: %q during the call, %q after; it must not be stopped", busy, after)
+	}
+}
+
+// A shadow rule lets the call through and names itself in the audit record.
+func TestShadowRule(t *testing.T) {
+	e := start(t, nil)
+	carol := e.connect(t, e.token("carol", "personal"), "")
+	if _, isErr := call(t, carol, "mine__ticket_list", map[string]any{"project": "myorg/web"}); isErr {
+		t.Fatal("a shadow rule blocked the call")
+	}
+	recs := readAudit(t, e.audit)
+	if len(recs) != 1 || recs[0].Decision != "allow" || recs[0].Rule != "personal-tickets" ||
+		recs[0].ShadowRule != "trial-no-personal-lists" || recs[0].Status != "ok" {
+		t.Errorf("audit = %+v", recs)
+	}
+	if got := e.shadowHits(t, "trial-no-personal-lists"); got != 1 {
+		t.Errorf("shadow metric = %d, want 1", got)
 	}
 }
 

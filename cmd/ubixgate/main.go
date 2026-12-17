@@ -146,6 +146,9 @@ func explain(args []string, stdout, stderr io.Writer) int {
 		Args: callArgs, ClientRequest: *kind}, known)
 
 	fmt.Fprintf(stdout, "decision: %s\nrule:     %s\n", dec.Effect, dec.Rule)
+	if dec.Shadow != "" {
+		fmt.Fprintf(stdout, "shadow:   would be denied by rule %s (shadow, not enforced)\n", dec.Shadow)
+	}
 	if shown != dec.Rule {
 		fmt.Fprintf(stdout, "shown:    denied by rule %s (what the caller sees)\n", shown)
 	}

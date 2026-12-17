@@ -250,6 +250,7 @@ func (g *Gateway) call(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallT
 	r, known := g.lookup(req.Params.Name)
 	_, pspan := ops.Tracer().Start(ctx, "policy")
 	dec, shown := Decide(ctx, g.decider(), pr, known)
+	rec.ShadowRule = dec.Shadow
 	pspan.SetAttributes(attribute.String("ubixgate.decision", string(dec.Effect)), attribute.String("ubixgate.rule", dec.Rule))
 	pspan.End()
 	if !dec.Allowed() {
@@ -341,6 +342,9 @@ func Decide(ctx context.Context, d policy.Decider, pr policy.Request, known bool
 func (g *Gateway) write(rec audit.Record) {
 	if err := g.opts.Audit.Write(rec); err != nil {
 		g.opts.Log.Error("audit write failed", "err", err, "request_id", rec.RequestID)
+	}
+	if rec.ShadowRule != "" { // calls and client requests both pass here
+		g.opts.Metrics.ShadowHits.WithLabelValues(rec.ShadowRule).Inc()
 	}
 }
 

@@ -47,6 +47,9 @@ func TestPolicyExplain(t *testing.T) {
 			1, []string{"decision: deny", "rule:     default-deny", "listed:   true"}},
 		{[]string{"--user", "bob", "--groups", "contractors", "--tool", "tickets__ticket_delete"},
 			1, []string{"rule:     contractors-no-writes", "listed:   false"}},
+		// A shadow rule is reported beside the decision it did not make.
+		{[]string{"-user", "alice", "-groups", "developers", "-client", "claude-code", "-tool", "tickets__ticket_delete", "-arg", "project=myorg/web"},
+			0, []string{"decision: allow", "shadow:   would be denied by rule trial-no-deletes", "listed:   true"}},
 		{[]string{"-user", "eve", "-tool", "jira__x"},
 			1, []string{"rule:     unknown-tool", "shown:    denied by rule default-deny"}},
 		{[]string{"-user", "alice", "-groups", "developers", "-tool", "tickets__ticket_create", "-client-request", "sampling"},
