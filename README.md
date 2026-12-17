@@ -254,13 +254,38 @@ policy:
 | Listing | A tool is listed if an allow rule matches it (ignoring `args`) and no deny rule without `args` matches it. So a listed tool can still be denied for its arguments. |
 | Client requests | A rule with `client_requests` applies only to those requests, never to calls; a rule without it applies only to calls. See below. |
 | Unknown tools | Answered as the policy would answer that name, so probing reveals nothing beyond your own list. The audit log records `unknown-tool`. |
+| Shadow rules | A deny rule with `shadow: true` decides nothing: the call goes on as if the rule were absent, and when it matches, the audit record names it in `shadow_rule` and `ubixgate_shadow_matches_total{rule}` counts it. It hides no tool from the listing. Only deny rules may be shadow rules. See below. |
 | Reload | `SIGHUP` reloads the policy atomically. A file that fails validation is logged and ignored. Other changes need a restart. |
+
+### Trying a rule before enforcing it
+
+A new deny rule can be tried on real traffic first. Mark it `shadow: true`, reload, and
+read what it would have stopped:
+
+```yaml
+    - name: no-deletes-yet
+      effect: deny
+      shadow: true            # report only; remove this line to enforce
+      server: "*"
+      tools: ["*_delete"]
+```
+
+```sh
+$ jq -c 'select(.shadow_rule == "no-deletes-yet") | {user, tool, rule}' audit.jsonl
+```
+
+When the list holds only calls you mean to stop, delete the `shadow` line and reload. A
+call a shadow rule matches is still decided by the other rules, so a shadow rule can
+report a call that `default-deny` refused anyway. To see what a whole new policy would
+deny before turning it on, the same works with every deny rule in shadow and a temporary
+allow rule for the tools in use.
 
 ### Why was I denied?
 
 `ubixgate policy explain` answers that without a live call. It runs the gateway's own
 decision step on the config's rules and prints the decision, the rule, what the caller
-was shown, whether the tool is listed for them, and which arguments are logged. It exits
+was shown, a shadow rule that matched, whether the tool is listed for them, and which
+arguments are logged. It exits
 0 when allowed and 1 when denied.
 
 ```sh
@@ -329,6 +354,7 @@ One JSON object per line. Field names are a versioned interface.
 | `server`, `tool` | The upstream and the full tool name |
 | `client_request` | Set on the record for an upstream's request to the client: `elicitation`, `sampling` or `roots`. It shares the `request_id` of the call that made it |
 | `decision`, `rule` | `allow` or `deny`, and the rule that decided |
+| `shadow_rule` | The first shadow rule that matched the call or request, which decided nothing. Absent when none did |
 | `status`, `reason` | `ok`, `tool_error`, `upstream_error`, `timeout`, `denied`, `input_required` (the call waits for the client's answers) or `not_sent` (allowed, but not sent: another request in the same result was denied, or this client cannot receive them); a reason such as `credential_unavailable`, `client_request_denied` or `client_protocol` |
 | `latency_ms` | Time spent in the gateway, including the upstream |
 | `chain` | With `chain_key_file`: the HMAC linking this record to the one before. Always the last field |
@@ -378,7 +404,7 @@ docker build -t ubixgate .                   # distroless, non-root; or use the 
 | `/.well-known/oauth-protected-resource/mcp` | RFC 9728 metadata naming the issuer |
 | `/healthz` | The process is up |
 | `/readyz` | Every upstream connected and listed, and Vault healthy; otherwise 503 naming what is not |
-| `/metrics` | Prometheus: `ubixgate_tool_calls_total{server,decision,status}`, `ubixgate_tool_call_duration_seconds`, `ubixgate_auth_failures_total`, `ubixgate_upstream_up` |
+| `/metrics` | Prometheus: `ubixgate_tool_calls_total{server,decision,status}`, `ubixgate_tool_call_duration_seconds`, `ubixgate_auth_failures_total`, `ubixgate_upstream_up`, `ubixgate_shadow_matches_total{rule}` |
 
 With a `tracing` block, each MCP request is traced with OpenTelemetry and exported over
 OTLP/HTTP: spans for the request, `auth`, `tools/call`, `policy`, `credential` (HTTP

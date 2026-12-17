@@ -22,7 +22,8 @@ type Metrics struct {
 	Calls        *prometheus.CounterVec   // server, decision, status
 	CallDuration *prometheus.HistogramVec // server
 	AuthFailures prometheus.Counter
-	UpstreamUp   *prometheus.GaugeVec // upstream
+	UpstreamUp   *prometheus.GaugeVec   // upstream
+	ShadowHits   *prometheus.CounterVec // rule
 }
 
 // NewMetrics registers the series on a fresh registry, with Go and process collectors.
@@ -42,8 +43,11 @@ func NewMetrics() *Metrics {
 		UpstreamUp: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "ubixgate_upstream_up", Help: "1 if the upstream is connected and has listed its tools.",
 		}, []string{"upstream"}),
+		ShadowHits: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "ubixgate_shadow_matches_total", Help: "Calls a shadow rule would have denied, by rule.",
+		}, []string{"rule"}),
 	}
-	m.Registry.MustRegister(m.Calls, m.CallDuration, m.AuthFailures, m.UpstreamUp,
+	m.Registry.MustRegister(m.Calls, m.CallDuration, m.AuthFailures, m.UpstreamUp, m.ShadowHits,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }

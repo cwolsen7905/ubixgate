@@ -50,6 +50,7 @@ type Record struct {
 	ClientRequest   string         `json:"client_request,omitempty"` // sampling, elicitation or roots; empty for the call itself
 	Decision        string         `json:"decision"`
 	Rule            string         `json:"rule"`
+	ShadowRule      string         `json:"shadow_rule,omitempty"` // a shadow rule that matched; it decided nothing
 	Status          string         `json:"status"`
 	Reason          string         `json:"reason,omitempty"`
 	LatencyMS       int64          `json:"latency_ms"`

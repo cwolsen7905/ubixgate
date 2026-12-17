@@ -42,3 +42,8 @@ policy:
       tools: ["*"]
       args: { project: "myorg/*" }
       audit_args: [project]
+    - name: trial-no-deletes
+      effect: deny
+      shadow: true
+      server: tickets
+      tools: ["*_delete"]

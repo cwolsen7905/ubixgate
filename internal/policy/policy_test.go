@@ -226,3 +226,41 @@ func TestClientRequests(t *testing.T) {
 		t.Error("client request rules changed the listing")
 	}
 }
+
+func TestShadow(t *testing.T) {
+	r, err := New([]Rule{
+		{Name: "trial-no-writes", Effect: Deny, Shadow: true, Server: "*", Tools: []string{"*_create"}},
+		{Name: "trial-no-bob", Effect: Deny, Shadow: true, When: When{Users: []string{"bob"}}, Server: "*", Tools: []string{"*"}},
+		{Name: "devs", Effect: Allow, When: When{Groups: []string{"developers", "contractors"}}, Server: "tickets", Tools: []string{"*"}},
+		{Name: "no-deletes", Effect: Deny, Server: "tickets", Tools: []string{"*_delete"}},
+	}, servers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		p            Principal
+		tool         string
+		want         Effect
+		rule, shadow string
+	}{
+		{alice, "ticket_create", Allow, "devs", "trial-no-writes"}, // reported, not enforced
+		{alice, "ticket_list", Allow, "devs", ""},
+		{bob, "ticket_create", Allow, "devs", "trial-no-writes"}, // the first shadow match is named
+		{alice, "ticket_delete", Deny, "no-deletes", ""},         // enforced rules still decide
+		{eve, "ticket_create", Deny, DefaultDeny, "trial-no-writes"},
+	}
+	for _, c := range cases {
+		d, _ := r.Decide(context.Background(), Request{Principal: c.p, Server: "tickets", Tool: c.tool})
+		if d.Effect != c.want || d.Rule != c.rule || d.Shadow != c.shadow {
+			t.Errorf("%s %s: got %+v, want %s by %q, shadow %q", c.p.User, c.tool, d, c.want, c.rule, c.shadow)
+		}
+	}
+	// A shadow rule hides nothing from the listing.
+	if !r.Visible(alice, "tickets", "ticket_create") {
+		t.Error("a shadow rule hid a tool")
+	}
+	if _, err := New([]Rule{{Name: "x", Effect: Allow, Shadow: true, Server: "*", Tools: []string{"*"}}}, servers); err == nil ||
+		!strings.Contains(err.Error(), "shadow is only for deny rules") {
+		t.Errorf("shadow allow rule: err = %v", err)
+	}
+}

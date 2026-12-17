@@ -118,6 +118,7 @@ func (g *Gateway) needsInput(ctx context.Context, rec audit.Record, pr policy.Re
 		pr.ClientRequest = r.ClientRequest
 		dec, _ := Decide(ctx, g.decider(), pr, true)
 		r.Decision, r.Rule, r.Status = string(dec.Effect), dec.Rule, audit.StatusOK
+		r.ShadowRule = dec.Shadow
 		if !dec.Allowed() {
 			r.Status = audit.StatusDenied
 			if denied == "" {
