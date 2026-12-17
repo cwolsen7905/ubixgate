@@ -324,7 +324,7 @@ One JSON object per line. Field names are a versioned interface.
 |---|---|
 | `time`, `request_id` | When, and an ID also returned to the client in the result's `_meta` |
 | `user`, `groups`, `client` | From the token. `client` comes from a signed claim |
-| `forwarded_groups` | The groups sent to the upstream under `forward_groups`; absent when none were |
+| `forwarded_groups` | The groups attached to the call under `forward_groups`. Absent when there were none, or when the credential could not be read and nothing was sent. With status `upstream_error` or `timeout` the request may not have reached the upstream |
 | `client_declared` | What the client says it is. Recorded, never trusted |
 | `server`, `tool` | The upstream and the full tool name |
 | `client_request` | Set on the record for an upstream's request to the client: `elicitation`, `sampling` or `roots`. It shares the `request_id` of the call that made it |

@@ -40,7 +40,8 @@ type Record struct {
 	RequestID string    `json:"request_id"`
 	User      string    `json:"user"`
 	Groups    []string  `json:"groups,omitempty"`
-	// ForwardedGroups are the groups sent to the upstream under forward_groups.
+	// ForwardedGroups are the groups attached to the call under forward_groups; empty when
+	// the credential could not be read, since then nothing was sent.
 	ForwardedGroups []string       `json:"forwarded_groups,omitempty"`
 	Client          string         `json:"client,omitempty"`
 	ClientDeclared  string         `json:"client_declared,omitempty"`

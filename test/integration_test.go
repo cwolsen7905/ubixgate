@@ -143,6 +143,7 @@ upstreams:
     transport: http
     url: %s/mcp
     credential: { path: "secret/data/mcp/mine/{user}", catalog_path: secret/data/mcp/tickets, field: token, format: "Bearer {value}" }
+    forward_groups: { header: X-Caller-Groups, only: [personal] }
   - name: stdio
     transport: stdio
     command: [%q]
@@ -610,17 +611,24 @@ func TestForwardGroups(t *testing.T) {
 	if _, isErr := call(t, carol, "mine__ticket_list", args); isErr {
 		t.Fatal("carol's call failed")
 	}
-	// bob: payroll-admins is not allowed, "team:a,b" would split the list. carol's
-	// upstream has no forward_groups, so it is sent nothing.
-	if got := e.tickets.CallGroups(); !slices.Equal(got, []string{"developers,team:hr", ""}) {
+	// dave has no secret of his own on "mine": the call stops before anything is sent.
+	dave := e.connect(t, e.token("dave", "personal"), "")
+	if _, isErr := call(t, dave, "mine__ticket_list", args); !isErr {
+		t.Fatal("dave's call should fail")
+	}
+	// bob: payroll-admins is not on the list, and "team:a,b" would split it. carol: each
+	// upstream sends only its own list.
+	if got := e.tickets.CallGroups(); !slices.Equal(got, []string{"developers,team:hr", "personal"}) {
 		t.Errorf("upstream saw groups %q", got)
 	}
 	if e.tickets.SawHeaderValue("payroll-admins") {
 		t.Error("a group outside the allow-list reached the upstream")
 	}
 	recs := readAudit(t, e.audit)
-	if len(recs) != 2 || !slices.Equal(recs[0].ForwardedGroups, []string{"developers", "team:hr"}) || recs[1].ForwardedGroups != nil {
-		t.Errorf("audit forwarded_groups = %v", recs)
+	if len(recs) != 3 || !slices.Equal(recs[0].ForwardedGroups, []string{"developers", "team:hr"}) ||
+		!slices.Equal(recs[1].ForwardedGroups, []string{"personal"}) ||
+		recs[2].Reason != "credential_unavailable" || recs[2].ForwardedGroups != nil {
+		t.Errorf("audit forwarded_groups = %+v", recs)
 	}
 }
 
