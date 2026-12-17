@@ -206,8 +206,8 @@ func (u *Upstream) perUser(ctx context.Context, user string, groups []string, pa
 		p.calls++
 	}
 	u.mu.Unlock()
-	for _, s := range stop {
-		go func() { _ = s.Close() }()
+	for _, s := range stop { // before the new process starts, so the limit holds
+		_ = s.Close()
 	}
 	if p == nil {
 		return nil, fmt.Errorf("all %d per-user processes are busy", limit)
@@ -224,6 +224,10 @@ func (u *Upstream) perUser(ctx context.Context, user string, groups []string, pa
 // ensure returns a live session, connecting or restarting as needed.
 func (u *Upstream) ensure(ctx context.Context) (*mcp.ClientSession, error) {
 	u.mu.Lock()
+	if u.closed { // a call that raced Close must not start a process nothing will stop
+		u.mu.Unlock()
+		return nil, errors.New("upstream is closed")
+	}
 	s := u.session
 	// A stdio process holds its credential in its environment, so a rotated credential
 	// needs a restart. Do it only when no call is in flight.

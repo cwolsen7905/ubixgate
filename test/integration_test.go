@@ -702,14 +702,22 @@ func TestPerUserStdioLimits(t *testing.T) {
 		t.Errorf("carol's idle process %s was not stopped", first)
 	}
 
+	// carol's call holds the only process until the test releases it.
+	dir := t.TempDir()
+	mark, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 	done := make(chan string)
 	go func() {
-		text, _ := call(t, carol, "ownstdio__wait", map[string]any{"ms": 1500})
+		text, _ := call(t, carol, "ownstdio__wait", map[string]any{"mark": mark, "release": release})
 		done <- text
 	}()
-	time.Sleep(500 * time.Millisecond) // carol's call is in flight on the only process
+	for _, err := os.Stat(mark); err != nil; _, err = os.Stat(mark) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if text, isErr := call(t, erin, "ownstdio__pid", nil); !isErr || text != "upstream error" {
 		t.Errorf("erin at the limit: %q", text)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	busy := <-done
 	if after, _ := call(t, carol, "ownstdio__pid", nil); busy == "" || strings.Contains(busy, "error") || after != busy {
