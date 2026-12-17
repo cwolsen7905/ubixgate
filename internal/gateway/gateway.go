@@ -225,9 +225,6 @@ func (g *Gateway) call(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallT
 		g.write(rec)
 		g.opts.Metrics.Calls.WithLabelValues(rec.Server, rec.Decision, rec.Status).Inc()
 		g.opts.Metrics.CallDuration.WithLabelValues(rec.Server).Observe(time.Since(start).Seconds())
-		if rec.ShadowRule != "" {
-			g.opts.Metrics.ShadowHits.WithLabelValues(rec.ShadowRule).Inc()
-		}
 		if res.Meta == nil {
 			res.Meta = mcp.Meta{}
 		}
@@ -345,6 +342,9 @@ func Decide(ctx context.Context, d policy.Decider, pr policy.Request, known bool
 func (g *Gateway) write(rec audit.Record) {
 	if err := g.opts.Audit.Write(rec); err != nil {
 		g.opts.Log.Error("audit write failed", "err", err, "request_id", rec.RequestID)
+	}
+	if rec.ShadowRule != "" { // calls and client requests both pass here
+		g.opts.Metrics.ShadowHits.WithLabelValues(rec.ShadowRule).Inc()
 	}
 }
 
