@@ -706,12 +706,34 @@ func TestPerUserStdioLimits(t *testing.T) {
 	dir := t.TempDir()
 	mark, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 	done := make(chan string)
-	go func() {
-		text, _ := call(t, carol, "ownstdio__wait", map[string]any{"mark": mark, "release": release})
-		done <- text
+	go func() { // no t.Fatal off the test goroutine: the outcome goes back on done
+		res, err := carol.CallTool(context.Background(), &mcp.CallToolParams{Name: "ownstdio__wait",
+			Arguments: map[string]any{"mark": mark, "release": release}})
+		switch {
+		case err != nil:
+			done <- "error: " + err.Error()
+		case res.IsError || len(res.Content) == 0:
+			done <- "error: tool failed"
+		default:
+			if text, ok := res.Content[0].(*mcp.TextContent); ok {
+				done <- text.Text
+			} else {
+				done <- "error: not text"
+			}
+		}
 	}()
-	for _, err := os.Stat(mark); err != nil; _, err = os.Stat(mark) {
-		time.Sleep(10 * time.Millisecond)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(mark); err == nil {
+			break
+		}
+		select {
+		case text := <-done:
+			t.Fatalf("carol's held call ended before it started: %q", text)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("carol's held call never started")
+		}
 	}
 	if text, isErr := call(t, erin, "ownstdio__pid", nil); !isErr || text != "upstream error" {
 		t.Errorf("erin at the limit: %q", text)

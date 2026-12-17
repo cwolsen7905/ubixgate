@@ -48,6 +48,7 @@ type Upstream struct {
 	lease    string           // stdio: the dynamic secret lease the process holds, released when it stops
 	users    map[string]*proc // stdio with a per-user credential: each caller's own process
 	closed   bool             // set by Close: no more per-user processes start
+	closing  int              // per-user processes being stopped, still counted against the limit
 }
 
 // proc is one caller's process on a per-user stdio upstream. calls and used are guarded
@@ -189,11 +190,14 @@ func (u *Upstream) perUser(ctx context.Context, user string, groups []string, pa
 		}
 	}
 	p := u.users[user]
-	if p == nil && len(u.users) >= limit && lru != "" {
+	if p == nil && len(u.users)+u.closing >= limit && lru != "" {
 		stop = append(stop, u.users[lru].up)
 		delete(u.users, lru)
 	}
-	if p == nil && len(u.users) < limit {
+	// Processes being stopped still count, for other callers. This caller's own are stopped
+	// before its process starts, so their places are its to take.
+	u.closing += len(stop)
+	if p == nil && len(u.users)+u.closing-len(stop) < limit {
 		cfg := u.cfg
 		cfg.Credential = cr
 		p = &proc{up: New(cfg, u.creds, u.log.With("user", user), nil)}
@@ -208,6 +212,9 @@ func (u *Upstream) perUser(ctx context.Context, user string, groups []string, pa
 	u.mu.Unlock()
 	for _, s := range stop { // before the new process starts, so the limit holds
 		_ = s.Close()
+		u.mu.Lock()
+		u.closing--
+		u.mu.Unlock()
 	}
 	if p == nil {
 		return nil, fmt.Errorf("all %d per-user processes are busy", limit)
