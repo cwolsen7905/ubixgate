@@ -302,10 +302,11 @@ func (c *Config) validate() error {
 			case u.Credential == nil:
 				// The upstream must be able to tell the gateway's header from anyone else's.
 				bad("%s: forward_groups needs a credential, so the upstream can trust the header", where)
-			case !headerRE.MatchString(f.Header):
-				bad("%s: forward_groups.header must be a header name", where)
-			case h == "Authorization" || h == "Cookie" || h == "Host" || h == http.CanonicalHeaderKey(u.Credential.Header):
-				bad("%s: forward_groups.header may not be %s", where, f.Header)
+			case !headerRE.MatchString(f.Header) || !strings.HasPrefix(h, "X-"):
+				// An X- header cannot be one the transport, MCP or tracing relies on.
+				bad("%s: forward_groups.header must be a header name starting with X-", where)
+			case h == http.CanonicalHeaderKey(u.Credential.Header):
+				bad("%s: forward_groups.header may not be the credential's header", where)
 			case len(f.Only) == 0:
 				bad("%s: forward_groups.only must list the groups to forward", where)
 			}

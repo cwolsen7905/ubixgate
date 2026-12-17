@@ -213,8 +213,8 @@ could change the list. The header is removed from every other request to that up
 and the gateway never passes on one from a client. Tools are listed without it.
 
 The upstream can only trust the header if it can tell the gateway from anyone else, so
-`forward_groups` needs a `credential`, and the header may not be `Authorization`, `Cookie`,
-`Host` or the credential's own header. The upstream should reject a request without the
+`forward_groups` needs a `credential`. The header must start with `X-`, so it cannot
+replace one that HTTP, MCP or tracing relies on, and may not be the credential's own. The upstream should reject a request without the
 credential: then a caller who reaches it directly cannot claim groups.
 [uBixCollie](https://github.com/ubixsys/ubixcollie) checks both, with the credential as
 its gateway token. The audit record lists what was sent in `forwarded_groups`.
