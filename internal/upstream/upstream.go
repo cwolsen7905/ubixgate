@@ -5,6 +5,7 @@
 package upstream
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,8 +44,19 @@ type Upstream struct {
 	session  *mcp.ClientSession
 	tools    []*mcp.Tool
 	inflight int
-	credExp  time.Time // stdio: when the credential the process was started with expires
-	lease    string    // stdio: the dynamic secret lease the process holds, released when it stops
+	credExp  time.Time        // stdio: when the credential the process was started with expires
+	lease    string           // stdio: the dynamic secret lease the process holds, released when it stops
+	users    map[string]*proc // stdio with a per-user credential: each caller's own process
+	closed   bool             // set by Close: no more per-user processes start
+	closing  int              // per-user processes being stopped, still counted against the limit
+}
+
+// proc is one caller's process on a per-user stdio upstream. calls and used are guarded
+// by the parent's mu; a process with a call in flight is never stopped.
+type proc struct {
+	up    *Upstream
+	calls int
+	used  time.Time
 }
 
 // New returns an unconnected upstream. onChange is called whenever its catalog changes.
@@ -102,6 +114,9 @@ func (u *Upstream) Call(ctx context.Context, user string, groups []string, param
 	ctx = context.WithValue(context.WithValue(ctx, callerKey{}, user), groupsKey{}, groups)
 	ctx, cancel := context.WithTimeout(ctx, u.cfg.Timeout)
 	defer cancel()
+	if u.cfg.Transport == "stdio" && u.PerUser() {
+		return u.perUser(ctx, user, groups, params)
+	}
 	if cr := u.cfg.Credential; cr != nil && u.cfg.Transport == "http" {
 		// Fetch now so a Vault failure is reported as such, not as a transport error.
 		cctx, span := ops.Tracer().Start(ctx, "credential")
@@ -144,9 +159,82 @@ func (u *Upstream) Call(ctx context.Context, user string, groups []string, param
 	return res, err
 }
 
+// perUser makes a call in the caller's own process, started with the caller's secret, so
+// no process holds two people's credentials. Processes idle past idle_timeout are stopped;
+// at max_processes the least recently used idle one makes room, and with none idle the
+// call fails rather than wait.
+func (u *Upstream) perUser(ctx context.Context, user string, groups []string, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	cr, err := credFor(ctx, u.cfg.Credential)
+	if err == nil {
+		_, err = u.creds.Get(ctx, cr) // no secret: refused before a process is started
+	}
+	if err != nil {
+		return nil, err
+	}
+	limit, idle := cmp.Or(u.cfg.MaxProcesses, 10), cmp.Or(u.cfg.IdleTimeout, 10*time.Minute)
+	var stop []*Upstream
+	u.mu.Lock()
+	if u.closed {
+		u.mu.Unlock()
+		return nil, errors.New("upstream is shutting down")
+	}
+	lru := ""
+	for name, p := range u.users {
+		switch {
+		case p.calls > 0 || name == user:
+		case time.Since(p.used) > idle:
+			delete(u.users, name)
+			stop = append(stop, p.up)
+		case lru == "" || p.used.Before(u.users[lru].used):
+			lru = name
+		}
+	}
+	p := u.users[user]
+	if p == nil && len(u.users)+u.closing >= limit && lru != "" {
+		stop = append(stop, u.users[lru].up)
+		delete(u.users, lru)
+	}
+	// Processes being stopped still count, for other callers. This caller's own are stopped
+	// before its process starts, so their places are its to take.
+	u.closing += len(stop)
+	if p == nil && len(u.users)+u.closing-len(stop) < limit {
+		cfg := u.cfg
+		cfg.Credential = cr
+		p = &proc{up: New(cfg, u.creds, u.log.With("user", user), nil)}
+		if u.users == nil {
+			u.users = map[string]*proc{}
+		}
+		u.users[user] = p
+	}
+	if p != nil {
+		p.calls++
+	}
+	u.mu.Unlock()
+	for _, s := range stop { // before the new process starts, so the limit holds
+		_ = s.Close()
+		u.mu.Lock()
+		u.closing--
+		u.mu.Unlock()
+	}
+	if p == nil {
+		return nil, fmt.Errorf("all %d per-user processes are busy", limit)
+	}
+	defer func() {
+		u.mu.Lock()
+		p.calls--
+		p.used = time.Now()
+		u.mu.Unlock()
+	}()
+	return p.up.Call(ctx, user, groups, params)
+}
+
 // ensure returns a live session, connecting or restarting as needed.
 func (u *Upstream) ensure(ctx context.Context) (*mcp.ClientSession, error) {
 	u.mu.Lock()
+	if u.closed { // a call that raced Close must not start a process nothing will stop
+		u.mu.Unlock()
+		return nil, errors.New("upstream is closed")
+	}
 	s := u.session
 	// A stdio process holds its credential in its environment, so a rotated credential
 	// needs a restart. Do it only when no call is in flight.
@@ -220,6 +308,10 @@ func (u *Upstream) transport(ctx context.Context) (mcp.Transport, time.Time, str
 		var exp time.Time
 		var lease string
 		if cr := u.cfg.Credential; cr != nil {
+			cr, err := credFor(ctx, cr) // a per-user upstream's catalog process uses catalog_path
+			if err != nil {
+				return nil, exp, "", err
+			}
 			v, err := u.creds.Get(ctx, cr)
 			if err != nil {
 				return nil, exp, "", err
@@ -250,7 +342,12 @@ func (u *Upstream) Close() error {
 	u.mu.Lock()
 	s, held := u.session, u.lease
 	u.session, u.lease = nil, ""
+	users := u.users
+	u.users, u.closed = nil, true
 	u.mu.Unlock()
+	for _, p := range users {
+		_ = p.up.Close()
+	}
 	if s != nil {
 		err := s.Close()
 		u.creds.Release(held)

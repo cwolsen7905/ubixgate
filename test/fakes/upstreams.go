@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -188,6 +190,25 @@ func ServeStdio(ctx context.Context) error {
 		func(ctx context.Context, req *mcp.CallToolRequest, _ none) (*mcp.CallToolResult, any, error) {
 			_, err := req.Session.Elicit(ctx, &mcp.ElicitParams{Message: "Sure?", RequestedSchema: map[string]any{"type": "object"}})
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("elicit error: %v", err)}}}, nil, nil
+		})
+	type waitArgs struct {
+		Mark    string `json:"mark"`    // created when the call starts
+		Release string `json:"release"` // the call returns once this exists
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "wait", Description: "Hold a call open, then report the process ID."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in waitArgs) (*mcp.CallToolResult, any, error) {
+			_ = os.WriteFile(in.Mark, nil, 0o600)
+			for ctx.Err() == nil {
+				if _, err := os.Stat(in.Release); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strconv.Itoa(os.Getpid())}}}, nil, nil
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "pid", Description: "Report the process ID."},
+		func(context.Context, *mcp.CallToolRequest, none) (*mcp.CallToolResult, any, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strconv.Itoa(os.Getpid())}}}, nil, nil
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "status", Description: "Report status."},
 		func(context.Context, *mcp.CallToolRequest, none) (*mcp.CallToolResult, any, error) {
