@@ -62,6 +62,15 @@ func TestParseRejects(t *testing.T) {
 		{"per-user without catalog", "path: secret/data/mcp/tickets", "path: secret/data/mcp/tickets/{user}", "needs catalog_path"},
 		{"per-user catalog with user", "path: secret/data/mcp/tickets", "path: x/{user}\n      catalog_path: y/{user}", "needs catalog_path"},
 		{"catalog without per-user", "path: secret/data/mcp/tickets", "path: x\n      catalog_path: y", "only for a per-user"},
+		{"forward on stdio", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    forward_groups: { header: X-G, only: [a] }", "needs an http upstream"},
+		{"forward without credential", "    credential:\n      path: secret/data/mcp/tickets\n      field: token\n      format: \"Bearer {value}\"\n      ttl: 30s", "    forward_groups: { header: X-G, only: [a] }", "needs a credential"},
+		{"forward in Authorization", "      ttl: 30s", "      ttl: 30s\n    forward_groups: { header: authorization, only: [a] }", "starting with X-"},
+		{"forward in a protocol header", "      ttl: 30s", "      ttl: 30s\n    forward_groups: { header: Mcp-Session-Id, only: [a] }", "starting with X-"},
+		{"forward in the credential header", "      ttl: 30s", "      header: X-Api-Key\n      ttl: 30s\n    forward_groups: { header: x-api-key, only: [a] }", "the credential's header"},
+		{"forward bad header", "      ttl: 30s", "      ttl: 30s\n    forward_groups: { header: \"X G\", only: [a] }", "must be a header name"},
+		{"forward nothing listed", "      ttl: 30s", "      ttl: 30s\n    forward_groups: { header: X-G }", "must list the groups"},
+		{"forward every group", "      ttl: 30s", "      ttl: 30s\n    forward_groups: { header: X-G, only: [\"*\"] }", "prefix ending in *"},
+		{"forward star inside", "      ttl: 30s", "      ttl: 30s\n    forward_groups: { header: X-G, only: [\"a*b\"] }", "prefix ending in *"},
 		{"per-user on stdio", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    credential: { path: \"x/{user}\", catalog_path: y, field: t, env: T }", "needs an http upstream"},
 	}
 	for _, c := range cases {
@@ -96,6 +105,23 @@ func TestReportsEveryProblem(t *testing.T) {
 	for _, want := range []string{"public_url", "identity.mode", "at least one upstream"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q in: %v", want, err)
+		}
+	}
+}
+
+func TestForwardGroupsPick(t *testing.T) {
+	f := &ForwardGroups{Header: "X-G", Only: []string{"hr", "team:*"}}
+	cases := []struct {
+		in   []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"hr", "admins", "team:sales", "team:", "hr"}, "hr team: team:sales"},
+		{[]string{"team:a,b", "team:a b", "team:\x01", "hrx", "HR"}, ""},
+	}
+	for _, c := range cases {
+		if got := strings.Join(f.Pick(c.in), " "); got != c.want {
+			t.Errorf("Pick(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

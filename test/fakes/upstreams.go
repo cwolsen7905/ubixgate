@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -29,6 +30,7 @@ type Tickets struct {
 	Users    map[string]string // personal tokens ("Bearer <token>") to the person they name
 
 	calls    []string // who each tool call was authenticated as
+	groups   []string // the X-Caller-Groups header each tool call carried
 	sessions []string // the MCP session each tool call came on, "" for none
 
 	mu      sync.Mutex
@@ -53,6 +55,7 @@ func (tk *Tickets) handler(versions []string, stateless bool) http.Handler {
 			who := tk.whoIs(req.Extra.Header.Get("Authorization"))
 			tk.mu.Lock()
 			tk.calls = append(tk.calls, who)
+			tk.groups = append(tk.groups, req.Extra.Header.Get("X-Caller-Groups"))
 			tk.sessions = append(tk.sessions, req.Extra.Header.Get("Mcp-Session-Id"))
 			tk.mu.Unlock()
 			text := fmt.Sprintf("authenticated as %s: %s in %s", who, verb, in.Project)
@@ -98,6 +101,13 @@ func (tk *Tickets) handler(versions []string, stateless bool) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// CallGroups reports the X-Caller-Groups header of each tool call, in order.
+func (tk *Tickets) CallGroups() []string {
+	tk.mu.Lock()
+	defer tk.mu.Unlock()
+	return slices.Clone(tk.groups)
 }
 
 func (tk *Tickets) whoIs(auth string) string {

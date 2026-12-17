@@ -278,13 +278,15 @@ func (g *Gateway) call(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallT
 
 	rec.Decision, rec.Rule = string(policy.Allow), dec.Rule
 	rec.Args = g.opts.Redactor.Redact(args, dec.AuditArgs)
-	res, err := r.up.Call(ctx, p.User, params)
+	rec.ForwardedGroups = r.up.Forwarded(p.Groups)
+	res, err := r.up.Call(ctx, p.User, p.Groups, params)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		rec.Status, rec.Reason = audit.StatusTimeout, "upstream did not answer in time"
 		return finish(errorResult("upstream timed out"))
 	case errors.Is(err, secrets.ErrUnavailable):
 		rec.Status, rec.Reason = audit.StatusUpstreamError, "credential_unavailable"
+		rec.ForwardedGroups = nil // nothing was sent without a credential
 		if r.up.PerUser() && errors.Is(err, secrets.ErrNoSecret) {
 			// Vault answered: this caller has no credential of their own, a refusal. Vault
 			// being unreachable stays an upstream error, so an outage is not logged as one.

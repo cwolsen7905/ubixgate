@@ -8,6 +8,14 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+### Added
+
+- `forward_groups` on an HTTP upstream sends the caller's groups on each tool call as one
+  comma-separated header, for upstreams that filter by permission themselves. Only groups
+  on its `only` list (exact, or a prefix ending in `*`) are sent; it needs a credential so
+  the upstream can trust the header, and an `X-` header name; the header is removed from every other request. The
+  audit record gains `forwarded_groups`.
+
 ### Changed
 
 - `docs/brand/logo.png` and `social-preview.png` are rendered in IBM Plex Sans, the
