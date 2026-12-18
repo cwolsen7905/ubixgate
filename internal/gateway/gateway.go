@@ -163,7 +163,8 @@ func (g *Gateway) Handler(mux *http.ServeMux) {
 			g.opts.Log.Info("authentication failed", "reason", err)
 			return nil, auth.ErrInvalidToken // the client is told only that the token is invalid
 		}
-		return &auth.TokenInfo{UserID: p.User, Extra: map[string]any{"principal": p}}, nil
+		// The token itself is kept only for token exchange; it is never sent upstream.
+		return &auth.TokenInfo{UserID: p.User, Extra: map[string]any{"principal": p, "subject": token}}, nil
 	}
 	metaPath := identity.MetadataPath + strings.TrimSuffix(path, "/")
 	requireAuth := auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{
@@ -290,7 +291,7 @@ func (g *Gateway) call(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallT
 	rec.Decision, rec.Rule = string(policy.Allow), dec.Rule
 	rec.Args = g.opts.Redactor.Redact(args, dec.AuditArgs)
 	rec.ForwardedGroups = r.up.Forwarded(p.Groups)
-	res, err := r.up.Call(ctx, p.User, p.Groups, params)
+	res, err := r.up.Call(upstream.WithSubject(ctx, subjectOf(req), p.Expires), p.User, p.Groups, params)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		rec.Status, rec.Reason = audit.StatusTimeout, "upstream did not answer in time"
@@ -299,8 +300,9 @@ func (g *Gateway) call(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallT
 		rec.Status, rec.Reason = audit.StatusUpstreamError, "credential_unavailable"
 		rec.ForwardedGroups = nil // nothing was sent without a credential
 		if r.up.PerUser() && errors.Is(err, secrets.ErrNoSecret) {
-			// Vault answered: this caller has no credential of their own, a refusal. Vault
-			// being unreachable stays an upstream error, so an outage is not logged as one.
+			// Vault or the IdP answered: this caller has no credential of their own, a
+			// refusal. Either being unreachable stays an upstream error, so an outage is not
+			// logged as one.
 			rec.Status = audit.StatusDenied
 		}
 		g.opts.Log.Warn("credential unavailable", "server", server, "err", err, "request_id", rec.RequestID)
@@ -360,6 +362,14 @@ func (g *Gateway) write(rec audit.Record) {
 
 func errorResult(msg string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}}
+}
+
+func subjectOf(req mcp.Request) string {
+	if ex := req.GetExtra(); ex != nil && ex.TokenInfo != nil {
+		s, _ := ex.TokenInfo.Extra["subject"].(string)
+		return s
+	}
+	return ""
 }
 
 func principalOf(req mcp.Request) policy.Principal {

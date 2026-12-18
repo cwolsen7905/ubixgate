@@ -34,6 +34,10 @@ func TestParseFull(t *testing.T) {
 		t.Errorf("rule = %+v", r)
 	}
 	src := strings.Replace(string(load(t)), "path: secret/data/mcp/tickets", "path: m/{user}\n      catalog_path: m/shared", 1)
+	xsrc := strings.Replace(string(load(t)), "path: secret/data/mcp/tickets", xchg, 1)
+	if xc, err := Parse([]byte(xsrc)); err != nil || xc.Upstream("tickets").Credential.Exchange.Timeout != 5*time.Second {
+		t.Errorf("exchange credential: %v", err)
+	}
 	if pc, err := Parse([]byte(src)); err != nil || !pc.Upstream("tickets").Credential.PerUser() {
 		t.Errorf("per-user credential: %v", err)
 	}
@@ -77,6 +81,12 @@ func TestParseRejects(t *testing.T) {
 		{"process limits without per-user", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    max_processes: 3", "for a stdio upstream with a per-user credential"},
 		{"process limits on http", "      ttl: 30s", "      ttl: 30s\n    idle_timeout: 5m", "for a stdio upstream with a per-user credential"},
 		{"negative process limit", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    credential: { path: \"x/{user}\", catalog_path: y, field: t, env: T }\n    max_processes: -1", "cannot be negative"},
+		{"exchange with a path", "path: secret/data/mcp/tickets", "path: x\n      " + xchg, "leave path empty"},
+		{"exchange without catalog", "path: secret/data/mcp/tickets", strings.Replace(xchg, "catalog_path: c\n      ", "", 1), "needs catalog_path"},
+		{"exchange over http", "path: secret/data/mcp/tickets", strings.Replace(xchg, "https://idp", "http://idp", 1), "https URL"},
+		{"exchange without audience", "path: secret/data/mcp/tickets", strings.Replace(xchg, "audience: api, ", "", 1), "audience or resource"},
+		{"exchange without client secret", "path: secret/data/mcp/tickets", strings.Replace(xchg, "field: s }", "field: \"\" }", 1), "client_secret"},
+		{"exchange on stdio", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    credential:\n      field: token\n      env: T\n      " + xchg, "needs an http upstream"},
 		{"redis without a limit", "  per_user_per_minute: 120\n", "  per_user_per_minute: 0\n", "needs per_user_per_minute"},
 		{"redis user without password", "password_file: /run/redis_password, ", "", "username needs password_file"},
 		{"redis address without port", "address: \"valkey:6379\"", "address: valkey", "must be host:port"},
@@ -134,3 +144,6 @@ func TestForwardGroupsPick(t *testing.T) {
 		}
 	}
 }
+
+// xchg is an exchange credential, in place of a credential path.
+const xchg = "catalog_path: c\n      exchange: { token_url: https://idp/token, audience: api, client_id: gw, client_secret: { path: v, field: s } }"

@@ -119,6 +119,27 @@ type Credential struct {
 	// CatalogPath is read when Path names a per-user secret ("{user}"): it is used to
 	// connect and list tools, never for a call.
 	CatalogPath string `yaml:"catalog_path"`
+	// Exchange, when set, gets each call's credential by exchanging the caller's token at
+	// the identity provider (RFC 8693) instead of reading a secret; Path stays empty.
+	Exchange *Exchange `yaml:"exchange"`
+}
+
+// Exchange is an RFC 8693 token exchange at the identity provider that issued the
+// caller's token. The gateway authenticates as ClientID with a secret read from Vault.
+type Exchange struct {
+	TokenURL     string        `yaml:"token_url"`
+	Audience     string        `yaml:"audience"`
+	Resource     string        `yaml:"resource"`
+	Scope        string        `yaml:"scope"`
+	ClientID     string        `yaml:"client_id"`
+	ClientSecret Secret        `yaml:"client_secret"`
+	Timeout      time.Duration `yaml:"timeout"` // per request to the IdP; default 5s
+}
+
+// Secret is a value in Vault: a path and the field holding it.
+type Secret struct {
+	Path  string `yaml:"path"`
+	Field string `yaml:"field"`
 }
 
 // headerRE is an HTTP header name (RFC 9110 token characters).
@@ -212,6 +233,9 @@ func (c *Config) defaults() {
 			if u.Transport == "http" && cr.Header == "" {
 				cr.Header = "Authorization"
 			}
+			if x := cr.Exchange; x != nil && x.Timeout == 0 {
+				x.Timeout = 5 * time.Second
+			}
 		}
 	}
 	if t := c.Tracing; t != nil {
@@ -288,7 +312,9 @@ func (c *Config) validate() error {
 		}
 		if cr := u.Credential; cr != nil {
 			needVault = true
-			if cr.Path == "" || cr.Field == "" {
+			if x := cr.Exchange; x != nil {
+				validExchange(x, cr, u.Transport, c.Identity.Mode, func(m string, a ...any) { bad("%s: "+m, append([]any{where}, a...)...) })
+			} else if cr.Path == "" || cr.Field == "" {
 				bad("%s: credential needs path and field", where)
 			}
 			if !strings.Contains(cr.Format, "{value}") {
@@ -303,7 +329,7 @@ func (c *Config) validate() error {
 			switch {
 			case cr.PerUser() && (cr.CatalogPath == "" || strings.Contains(cr.CatalogPath, "{user}")):
 				bad("%s: a per-user credential needs catalog_path, without {user}, to list tools", where)
-			case !cr.PerUser() && cr.CatalogPath != "":
+			case !cr.PerUser() && cr.Exchange == nil && cr.CatalogPath != "":
 				bad("%s: catalog_path is only for a per-user credential path", where)
 			}
 		}
@@ -429,4 +455,29 @@ func loopback(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// validExchange checks an exchange credential: the caller's token must be a real IdP
+// token (jwt mode), the token URL https unless on loopback, and tools are listed with
+// a catalog secret since a listing has no caller.
+func validExchange(x *Exchange, cr *Credential, transport, mode string, bad func(string, ...any)) {
+	tu, err := url.Parse(x.TokenURL)
+	switch {
+	case transport != "http":
+		bad("credential.exchange needs an http upstream")
+	case mode != "jwt":
+		bad("credential.exchange needs identity.mode jwt")
+	case cr.Path != "":
+		bad("credential.exchange replaces path; leave path empty")
+	case cr.CatalogPath == "" || cr.Field == "" || strings.Contains(cr.CatalogPath, "{user}"):
+		bad("credential.exchange needs catalog_path, without {user}, and field, to list tools")
+	case err != nil || tu.Host == "" || (tu.Scheme != "https" && (tu.Scheme != "http" || !loopback(net.JoinHostPort(tu.Hostname(), "0")))):
+		bad("credential.exchange.token_url must be an https URL (http only on loopback)")
+	case x.Audience == "" && x.Resource == "":
+		bad("credential.exchange needs audience or resource")
+	case x.ClientID == "" || x.ClientSecret.Path == "" || x.ClientSecret.Field == "":
+		bad("credential.exchange needs client_id and client_secret path and field")
+	case x.Timeout < 0:
+		bad("credential.exchange.timeout cannot be negative")
+	}
 }

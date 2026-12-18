@@ -10,6 +10,11 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ### Added
 
+- Token exchange (RFC 8693): with `credential.exchange`, an HTTP upstream's token for
+  each call is exchanged at the identity provider for the caller's own token, so the
+  upstream acts as that person without a secret stored per user. Cached per user, never
+  past the caller's token's expiry; a provider refusal is `denied`, an outage
+  `upstream_error`. Client authentication by client secret from Vault.
 - One per-user call limit for every replica: with `limits.redis`, replicas count each
   user's calls per minute in a shared Redis or Valkey server. If the server cannot be
   reached, each replica falls back to its own count, and the new metric
@@ -18,6 +23,9 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ### Interface changes
 
+- Config: `credential.exchange` (`token_url`, `audience`, `resource`, `scope`,
+  `client_id`, `client_secret`, `timeout`) on an HTTP upstream, with `catalog_path` and
+  `field` and no `path`.
 - Config: `limits.redis` (`address`, `username`, `password_file`, `tls`, `key_prefix`).
 - Metrics: `ubixgate_limit_store_errors_total`.
 

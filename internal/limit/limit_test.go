@@ -89,7 +89,9 @@ func TestOneDeadline(t *testing.T) {
 		}
 		busy := 0
 		for range 4 {
-			if errors.Is(<-errs, limit.ErrBusy) {
+			// Busy, or skipped because the call ahead failed and started the back-off
+			// just before this one's wait ran out: either way it did not wait on the server.
+			if err := <-errs; errors.Is(err, limit.ErrBusy) || errors.Is(err, limit.ErrSkipped) {
 				busy++
 			}
 		}

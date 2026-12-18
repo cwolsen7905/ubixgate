@@ -28,6 +28,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ubixsys/ubixgate/internal/config"
+	"github.com/ubixsys/ubixgate/internal/exchange"
 	"github.com/ubixsys/ubixgate/internal/ops"
 	"github.com/ubixsys/ubixgate/internal/secrets"
 	"github.com/ubixsys/ubixgate/internal/version"
@@ -37,6 +38,7 @@ import (
 type Upstream struct {
 	cfg      config.Upstream
 	creds    *secrets.Cache
+	ex       *exchange.Client // set when calls use an exchanged token
 	log      *slog.Logger
 	onChange func() // called after the tool list changes
 
@@ -61,7 +63,11 @@ type proc struct {
 
 // New returns an unconnected upstream. onChange is called whenever its catalog changes.
 func New(cfg config.Upstream, creds *secrets.Cache, log *slog.Logger, onChange func()) *Upstream {
-	return &Upstream{cfg: cfg, creds: creds, log: log.With("upstream", cfg.Name), onChange: onChange}
+	u := &Upstream{cfg: cfg, creds: creds, log: log.With("upstream", cfg.Name), onChange: onChange}
+	if cr := cfg.Credential; cr != nil && cr.Exchange != nil {
+		u.ex = exchange.New(cr.Exchange, creds, http.DefaultTransport)
+	}
+	return u
 }
 
 // Name is the upstream's configured name, the prefix of its tools.
@@ -114,14 +120,16 @@ func (u *Upstream) Call(ctx context.Context, user string, groups []string, param
 	ctx = context.WithValue(context.WithValue(ctx, callerKey{}, user), groupsKey{}, groups)
 	ctx, cancel := context.WithTimeout(ctx, u.cfg.Timeout)
 	defer cancel()
-	if u.cfg.Transport == "stdio" && u.PerUser() {
+	if u.cfg.Transport == "stdio" && u.cfg.Credential != nil && u.cfg.Credential.PerUser() {
 		return u.perUser(ctx, user, groups, params)
 	}
 	if cr := u.cfg.Credential; cr != nil && u.cfg.Transport == "http" {
 		// Fetch now so a Vault failure is reported as such, not as a transport error.
 		cctx, span := ops.Tracer().Start(ctx, "credential")
-		cr, err := credFor(cctx, cr)
-		if err == nil {
+		var err error
+		if u.ex != nil {
+			_, err = exchanged(cctx, u.ex, user)
+		} else if cr, err = credFor(cctx, cr); err == nil {
 			_, err = u.creds.Get(cctx, cr)
 		}
 		if err != nil {
@@ -294,7 +302,7 @@ func (u *Upstream) ensure(ctx context.Context) (*mcp.ClientSession, error) {
 func (u *Upstream) transport(ctx context.Context) (mcp.Transport, time.Time, string, error) {
 	switch u.cfg.Transport {
 	case "http":
-		hc := &http.Client{Transport: &credTransport{base: http.DefaultTransport, creds: u.creds,
+		hc := &http.Client{Transport: &credTransport{base: http.DefaultTransport, creds: u.creds, ex: u.ex,
 			cred: u.cfg.Credential, fwd: u.cfg.ForwardGroups}}
 		return &mcp.StreamableClientTransport{Endpoint: u.cfg.URL, HTTPClient: hc, DisableStandaloneSSE: true}, time.Time{}, "", nil
 	case "stdio":
@@ -356,8 +364,11 @@ func (u *Upstream) Close() error {
 	return nil
 }
 
-// PerUser reports whether calls use the caller's own credential.
-func (u *Upstream) PerUser() bool { return u.cfg.Credential != nil && u.cfg.Credential.PerUser() }
+// PerUser reports whether calls use the caller's own credential: from a {user} path or
+// by token exchange.
+func (u *Upstream) PerUser() bool {
+	return u.cfg.Credential != nil && (u.cfg.Credential.PerUser() || u.ex != nil)
+}
 
 // callerKey marks a context as a tool call made for a user. Call always sets it, and the
 // HTTP requests of that call carry the context.
@@ -365,6 +376,29 @@ type callerKey struct{}
 
 // groupsKey carries the caller's groups on a call, for forward_groups.
 type groupsKey struct{}
+
+// subjectKey carries the caller's own token and its expiry, for token exchange only.
+type subjectKey struct{}
+
+type subject struct {
+	token string
+	exp   time.Time
+}
+
+// WithSubject gives a call's context the caller's token, which an exchange credential
+// trades at the identity provider. It is never sent to an upstream.
+func WithSubject(ctx context.Context, token string, exp time.Time) context.Context {
+	return context.WithValue(ctx, subjectKey{}, subject{token, exp})
+}
+
+// exchanged is the call's token from ex; a call without the caller's token is refused.
+func exchanged(ctx context.Context, ex *exchange.Client, user string) (string, error) {
+	sub, ok := ctx.Value(subjectKey{}).(subject)
+	if !ok || sub.token == "" {
+		return "", fmt.Errorf("%w: no caller token to exchange", secrets.ErrNoSecret)
+	}
+	return ex.Token(ctx, user, sub.token, sub.exp)
+}
 
 // Forwarded is the part of groups this upstream is sent; none without forward_groups.
 func (u *Upstream) Forwarded(groups []string) []string {
@@ -380,13 +414,13 @@ var userRE = regexp.MustCompile(`^[A-Za-z0-9@._+-]+$`)
 // its user, and the catalog one only for requests that are not calls. A user name that
 // cannot safely form a path is refused, never mapped to another secret.
 func credFor(ctx context.Context, cr *config.Credential) (*config.Credential, error) {
-	if !cr.PerUser() {
+	if !cr.PerUser() && cr.Exchange == nil {
 		return cr, nil
 	}
 	c := *cr
 	user, isCall := ctx.Value(callerKey{}).(string)
 	switch {
-	case !isCall:
+	case !isCall || cr.Exchange != nil: // an exchange call never reads a Vault path
 		c.Path = cr.CatalogPath
 	case !userRE.MatchString(user) || user == "." || user == "..":
 		return nil, fmt.Errorf("%w: user %q cannot name a credential path", secrets.ErrNoSecret, user)
@@ -402,6 +436,7 @@ func credFor(ctx context.Context, cr *config.Credential) (*config.Credential, er
 type credTransport struct {
 	base  http.RoundTripper
 	creds *secrets.Cache
+	ex    *exchange.Client
 	cred  *config.Credential
 	fwd   *config.ForwardGroups
 }
@@ -425,8 +460,17 @@ func (t *credTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	user, isCall := req.Context().Value(callerKey{}).(string)
+	exch := t.ex != nil && isCall
+	var sent string // the exchanged token the last attempt sent
 	send := func() (*http.Response, error) {
-		v, err := t.creds.Get(req.Context(), cred)
+		var v string
+		if exch {
+			sent, err = exchanged(req.Context(), t.ex, user)
+			v = strings.ReplaceAll(cred.Format, "{value}", sent)
+		} else {
+			v, err = t.creds.Get(req.Context(), cred)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -444,7 +488,11 @@ func (t *credTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return resp, err
 	}
 	_ = resp.Body.Close()
-	t.creds.Invalidate(cred)
+	if exch {
+		t.ex.Invalidate(user, sent)
+	} else {
+		t.creds.Invalidate(cred)
+	}
 	return send()
 }
 
