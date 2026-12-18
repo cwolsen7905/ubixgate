@@ -50,8 +50,9 @@ type Options struct {
 	Upstreams   []*upstream.Upstream
 	Audit       *audit.Sink
 	Redactor    audit.Redactor
-	PerUserRate int    // calls per minute per user; 0 means no limit
-	StateKey    []byte // seals upstream request state to the caller; see clientreq.go
+	PerUserRate int     // calls per minute per user; 0 means no limit
+	SharedLimit Counter // optional: counts calls across replicas; the bucket is the fallback
+	StateKey    []byte  // seals upstream request state to the caller; see clientreq.go
 	Metrics     *ops.Metrics
 	Log         *slog.Logger
 }
@@ -76,6 +77,15 @@ type route struct {
 // publish their catalogs.
 func New(opts Options) *Gateway {
 	g := &Gateway{opts: opts, routes: map[string]route{}, limit: newLimiter(opts.PerUserRate)}
+	g.limit.shared = opts.SharedLimit
+	g.limit.failed = func(err error, warn bool) {
+		if opts.Metrics != nil {
+			opts.Metrics.LimitStoreErrors.Inc()
+		}
+		if warn && opts.Log != nil {
+			opts.Log.Warn("call limit store unavailable; using this replica's own limit", "err", err)
+		}
+	}
 	g.policy.Store(&opts.Policy)
 	g.server = mcp.NewServer(&mcp.Implementation{Name: "ubixgate", Version: version.Version}, &mcp.ServerOptions{
 		Logger: opts.Log,
@@ -406,11 +416,20 @@ func origin(publicURL string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-// limiter is a per-user token bucket, in memory, so it is per replica.
+// Counter counts a user's calls in the current minute across replicas.
+type Counter interface {
+	Count(user string) (int64, error)
+}
+
+// limiter is a per-user limit. With a shared counter, all replicas share it; without one,
+// or while the counter fails, a token bucket in memory limits each replica on its own.
 type limiter struct {
 	perMin float64
 	mu     sync.Mutex
 	users  map[string]*bucket
+	shared Counter
+	failed func(err error, warn bool) // every failure; warn at most once a minute
+	warned time.Time                  // the last failure logged, at most one a minute
 }
 
 type bucket struct {
@@ -426,9 +445,23 @@ func (l *limiter) allow(user string) bool {
 	if l.perMin <= 0 {
 		return true
 	}
+	var err error
+	if l.shared != nil {
+		var n int64
+		if n, err = l.shared.Count(user); err == nil {
+			return n <= int64(l.perMin)
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
+	if err != nil {
+		warn := now.Sub(l.warned) >= time.Minute
+		if warn {
+			l.warned = now
+		}
+		l.failed(err, warn)
+	}
 	b := l.users[user]
 	if b == nil {
 		b = &bucket{tokens: l.perMin, last: now}

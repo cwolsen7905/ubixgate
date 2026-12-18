@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/ubixsys/ubixgate/internal/audit"
 	"github.com/ubixsys/ubixgate/internal/config"
 	"github.com/ubixsys/ubixgate/internal/identity"
+	"github.com/ubixsys/ubixgate/internal/limit"
 	"github.com/ubixsys/ubixgate/internal/ops"
 	"github.com/ubixsys/ubixgate/internal/policy"
 	"github.com/ubixsys/ubixgate/internal/secrets"
@@ -151,6 +153,23 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Runtime,
 		return nil, err
 	}
 
+	var shared Counter
+	if rd := cfg.Limits.Redis; rd != nil {
+		st := &limit.Redis{Addr: rd.Address, Username: rd.Username, TLS: rd.TLS,
+			Prefix: cmp.Or(rd.KeyPrefix, "ubixgate:"), Timeout: 250 * time.Millisecond, Backoff: 5 * time.Second}
+		if rd.PasswordFile != "" {
+			pw, err := os.ReadFile(rd.PasswordFile)
+			if err != nil {
+				return nil, fmt.Errorf("limits.redis password: %w", err)
+			}
+			st.Password = strings.TrimSpace(string(pw))
+			if st.Password == "" {
+				return nil, errors.New("limits.redis password_file is empty")
+			}
+		}
+		shared = st
+	}
+
 	var g *Gateway
 	for _, uc := range cfg.Upstreams {
 		rt.ups = append(rt.ups, upstream.New(uc, creds, log, func() {
@@ -160,7 +179,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Runtime,
 		}))
 	}
 	g = New(Options{PublicURL: cfg.PublicURL, Issuers: issuers, Auth: authn, Policy: pol, Upstreams: rt.ups,
-		Audit: rt.sink, Redactor: red, StateKey: stateKey, PerUserRate: cfg.Limits.PerUserPerMinute, Metrics: rt.metrics, Log: log})
+		Audit: rt.sink, Redactor: red, StateKey: stateKey, PerUserRate: cfg.Limits.PerUserPerMinute, SharedLimit: shared, Metrics: rt.metrics, Log: log})
 	rt.Gateway = g
 
 	mux := http.NewServeMux()

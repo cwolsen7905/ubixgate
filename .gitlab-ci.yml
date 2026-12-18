@@ -152,13 +152,26 @@ hashicorp-vault:
     paths: [hashicorp-vault-output.txt]
     expire_in: 1 week
 
+# The shared call limit against a real Valkey with a least-privilege user (bin/ci/valkey.sh).
+# Publishes no host ports. It pulls the Valkey and Go images, so it needs network access.
+valkey:
+  extends: .every_pipeline
+  tags: [shell]
+  timeout: 10 minutes
+  script:
+    - bash bin/ci/valkey.sh
+  artifacts:
+    when: always
+    paths: [valkey-output.txt]
+    expire_in: 1 week
+
 # dev -> main. main only ever moves by fast-forward from a green dev (bin/promote.sh, which
 # fails closed and never forces). Runs only on a push pipeline of dev, after every check
 # above has passed. Needs the GITLAB_PROMOTE_TOKEN CI variable (masked and protected).
 promote-to-main:
   stage: promote
   tags: [shell]
-  needs: [public-boundary, go-check, go-cross, chart-check, demo-compose, hashicorp-vault, image-build]
+  needs: [public-boundary, go-check, go-cross, chart-check, demo-compose, hashicorp-vault, valkey, image-build]
   resource_group: promote-main
   interruptible: false
   variables:

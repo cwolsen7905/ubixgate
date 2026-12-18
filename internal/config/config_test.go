@@ -41,6 +41,9 @@ func TestParseFull(t *testing.T) {
 	if pc, err := Parse([]byte(src)); err != nil || !pc.Upstream("tickets").Credential.PerUser() {
 		t.Errorf("per-user credential: %v", err)
 	}
+	if rd := c.Limits.Redis; rd == nil || rd.Address != "valkey:6379" || rd.Username != "ubixgate" || !rd.TLS || rd.PasswordFile == "" {
+		t.Errorf("limits.redis = %+v", rd)
+	}
 	if c.Identity.Claims.User != "email" {
 		t.Errorf("claims = %+v", c.Identity.Claims)
 	}
@@ -84,6 +87,9 @@ func TestParseRejects(t *testing.T) {
 		{"exchange without audience", "path: secret/data/mcp/tickets", strings.Replace(xchg, "audience: api, ", "", 1), "audience or resource"},
 		{"exchange without client secret", "path: secret/data/mcp/tickets", strings.Replace(xchg, "field: s }", "field: \"\" }", 1), "client_secret"},
 		{"exchange on stdio", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    credential:\n      field: token\n      env: T\n      " + xchg, "needs an http upstream"},
+		{"redis without a limit", "  per_user_per_minute: 120\n", "  per_user_per_minute: 0\n", "needs per_user_per_minute"},
+		{"redis user without password", "password_file: /run/redis_password, ", "", "username needs password_file"},
+		{"redis address without port", "address: \"valkey:6379\"", "address: valkey", "must be host:port"},
 		{"per-user stdio needs a catalog", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    credential: { path: \"x/{user}\", field: t, env: T }", "needs catalog_path"},
 	}
 	for _, c := range cases {

@@ -15,12 +15,19 @@ interface is listed under **Interface changes** in the release that makes it.
   upstream acts as that person without a secret stored per user. Cached per user, never
   past the caller's token's expiry; a provider refusal is `denied`, an outage
   `upstream_error`. Client authentication by client secret from Vault.
+- One per-user call limit for every replica: with `limits.redis`, replicas count each
+  user's calls per minute in a shared Redis or Valkey server. If the server cannot be
+  reached, each replica falls back to its own count, and the new metric
+  `ubixgate_limit_store_errors_total` counts those calls. No new dependency: the gateway
+  speaks the few Redis commands it needs itself.
 
 ### Interface changes
 
 - Config: `credential.exchange` (`token_url`, `audience`, `resource`, `scope`,
   `client_id`, `client_secret`, `timeout`) on an HTTP upstream, with `catalog_path` and
   `field` and no `path`.
+- Config: `limits.redis` (`address`, `username`, `password_file`, `tls`, `key_prefix`).
+- Metrics: `ubixgate_limit_store_errors_total`.
 
 ## [0.2.0-beta.1] - 2026-12-17
 
