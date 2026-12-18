@@ -375,6 +375,9 @@ func (c *Config) validate() error {
 		if h, p, err := net.SplitHostPort(rd.Address); err != nil || h == "" || p == "" {
 			bad("limits.redis.address must be host:port")
 		}
+		if rd.Username != "" && rd.PasswordFile == "" {
+			bad("limits.redis.username needs password_file")
+		}
 	}
 	switch c.Audit.Sink {
 	case "stdout":

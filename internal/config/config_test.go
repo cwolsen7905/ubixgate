@@ -78,6 +78,7 @@ func TestParseRejects(t *testing.T) {
 		{"process limits on http", "      ttl: 30s", "      ttl: 30s\n    idle_timeout: 5m", "for a stdio upstream with a per-user credential"},
 		{"negative process limit", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    credential: { path: \"x/{user}\", catalog_path: y, field: t, env: T }\n    max_processes: -1", "cannot be negative"},
 		{"redis without a limit", "  per_user_per_minute: 120\n", "  per_user_per_minute: 0\n", "needs per_user_per_minute"},
+		{"redis user without password", "password_file: /run/redis_password, ", "", "username needs password_file"},
 		{"redis address without port", "address: \"valkey:6379\"", "address: valkey", "must be host:port"},
 		{"per-user stdio needs a catalog", "env: { SHEPHERD_HOME: /data/shepherd }", "env: { SHEPHERD_HOME: /data/shepherd }\n    credential: { path: \"x/{user}\", field: t, env: T }", "needs catalog_path"},
 	}

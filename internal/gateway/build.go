@@ -163,6 +163,9 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*Runtime,
 				return nil, fmt.Errorf("limits.redis password: %w", err)
 			}
 			st.Password = strings.TrimSpace(string(pw))
+			if st.Password == "" {
+				return nil, errors.New("limits.redis password_file is empty")
+			}
 		}
 		shared = st
 	}
