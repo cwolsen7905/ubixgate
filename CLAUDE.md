@@ -5,7 +5,7 @@ Guidance for Claude Code (or any AI session) working in this repository.
 ## Where things stand
 
 uBixGate is an MCP gateway in Go, in public beta: the latest release is
-`v0.2.0-beta.1`. The README says what it does and its "Limits of this beta" table says
+`v0.3.0-beta.1`. The README says what it does and its "Limits of this beta" table says
 what it does not. The vision, requirements,
 design and roadmap are kept by the maintainer outside this repo. A session's brief carries
 what it needs from them.
