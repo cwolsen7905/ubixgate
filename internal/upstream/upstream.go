@@ -65,7 +65,7 @@ type proc struct {
 func New(cfg config.Upstream, creds *secrets.Cache, log *slog.Logger, onChange func()) *Upstream {
 	u := &Upstream{cfg: cfg, creds: creds, log: log.With("upstream", cfg.Name), onChange: onChange}
 	if cr := cfg.Credential; cr != nil && cr.Exchange != nil {
-		u.ex = exchange.New(cr.Exchange, creds, &http.Client{})
+		u.ex = exchange.New(cr.Exchange, creds, http.DefaultTransport)
 	}
 	return u
 }

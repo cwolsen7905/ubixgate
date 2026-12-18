@@ -44,9 +44,11 @@ type entry struct {
 	err     error
 }
 
-// New returns a client that reads its client secret through creds.
-func New(cfg *config.Exchange, creds *secrets.Cache, hc *http.Client) *Client {
+// New returns a client that reads its client secret through creds. Redirects from the
+// token endpoint are not followed: the caller's token goes to that URL and no other.
+func New(cfg *config.Exchange, creds *secrets.Cache, base http.RoundTripper) *Client {
 	sec := &config.Credential{Path: cfg.ClientSecret.Path, Field: cfg.ClientSecret.Field, Format: "{value}", TTL: time.Minute}
+	hc := &http.Client{Transport: base, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &Client{cfg: cfg, hc: hc, now: time.Now, cache: map[string]*entry{},
 		secret: func(ctx context.Context) (string, error) { return creds.Get(ctx, sec) }}
 }
@@ -74,7 +76,9 @@ func (c *Client) Token(ctx context.Context, user, subject string, exp time.Time)
 		c.cache[user] = e
 		c.mu.Unlock()
 		var ttl time.Duration
-		e.token, ttl, e.err = c.exchange(ctx, subject)
+		// Not the caller's context: others may be waiting on this exchange, and one caller
+		// going away must not fail theirs. The exchange has its own timeout.
+		e.token, ttl, e.err = c.exchange(context.WithoutCancel(ctx), subject)
 		e.expires = c.now().Add(ttl - skew)
 		if cap := exp.Add(-skew); cap.Before(e.expires) {
 			e.expires = cap

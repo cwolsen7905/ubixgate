@@ -35,8 +35,8 @@ func newClient(t *testing.T, status int, body string) (*Client, *atomic.Int32) {
 	}))
 	t.Cleanup(srv.Close)
 	cfg := &config.Exchange{TokenURL: srv.URL, Audience: "api", ClientID: "gw", Timeout: time.Second}
-	c := &Client{cfg: cfg, hc: srv.Client(), now: time.Now, cache: map[string]*entry{},
-		secret: func(context.Context) (string, error) { return "client-secret", nil }}
+	c := New(cfg, nil, srv.Client().Transport)
+	c.secret = func(context.Context) (string, error) { return "client-secret", nil }
 	return c, &n
 }
 
@@ -134,5 +134,47 @@ func TestTokenErrors(t *testing.T) {
 	c.secret = func(context.Context) (string, error) { return "", secrets.ErrNoSecret }
 	if _, err := c.Token(context.Background(), "carol", subjectToken, time.Now().Add(time.Hour)); !errors.Is(err, secrets.ErrUnavailable) || errors.Is(err, secrets.ErrNoSecret) {
 		t.Errorf("no client secret: %v", err)
+	}
+}
+
+// A redirect from the token endpoint is an outage, and the caller's token is not
+// replayed to where it points.
+func TestTokenNoRedirect(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
+	t.Cleanup(other.Close)
+	c, _ := newClient(t, http.StatusTemporaryRedirect, "")
+	c.hc.Transport = http.DefaultTransport
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(srv.Close)
+	c.cfg.TokenURL = srv.URL
+	_, err := c.Token(context.Background(), "carol", subjectToken, time.Now().Add(time.Hour))
+	if !errors.Is(err, secrets.ErrUnavailable) || errors.Is(err, secrets.ErrNoSecret) || elsewhere.Load() != 0 {
+		t.Errorf("err = %v, requests elsewhere = %d", err, elsewhere.Load())
+	}
+}
+
+// One caller giving up does not fail another waiting on the same exchange.
+func TestTokenLeaderCancelled(t *testing.T) {
+	c, n := newClient(t, 200, `{"access_token":"issued","token_type":"Bearer","expires_in":300}`)
+	exp := time.Now().Add(time.Hour)
+	leader, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Token(leader, "carol", subjectToken, exp)
+		done <- err
+	}()
+	time.Sleep(2 * time.Millisecond) // the leader's exchange is in flight (the IdP waits 10ms)
+	cancel()
+	if tok, err := c.Token(context.Background(), "carol", subjectToken, exp); err != nil || tok != "issued" {
+		t.Errorf("waiter: %q %v", tok, err)
+	}
+	if err := <-done; err == nil {
+		t.Log("the leader finished before it was cancelled")
+	}
+	if n.Load() != 1 {
+		t.Errorf("exchanges = %d, want 1", n.Load())
 	}
 }
