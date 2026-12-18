@@ -65,6 +65,43 @@ func TestWrongPassword(t *testing.T) {
 	}
 }
 
+// One deadline covers the wait for the connection, AUTH and the command.
+func TestOneDeadline(t *testing.T) {
+	t.Run("AUTH and the command share it", func(t *testing.T) {
+		srv, s := store(t, "", "pw")
+		s.Password = "pw"
+		srv.SetDelay(150 * time.Millisecond) // each reply alone is under the 200ms timeout
+		start := time.Now()
+		if _, err := s.Count("alice"); err == nil {
+			t.Fatal("AUTH plus the command took 300ms and still counted")
+		}
+		if d := time.Since(start); d > 280*time.Millisecond {
+			t.Errorf("took %v, want about the 200ms timeout", d)
+		}
+	})
+	t.Run("waiting for a turn", func(t *testing.T) {
+		srv, s := store(t, "", "")
+		srv.SetDelay(150 * time.Millisecond)
+		start := time.Now()
+		errs := make(chan error, 4)
+		for range 4 {
+			go func() { _, err := s.Count("alice"); errs <- err }()
+		}
+		busy := 0
+		for range 4 {
+			if errors.Is(<-errs, limit.ErrBusy) {
+				busy++
+			}
+		}
+		if busy == 0 {
+			t.Error("four calls behind a 150ms server all waited their turn")
+		}
+		if d := time.Since(start); d > 450*time.Millisecond {
+			t.Errorf("four calls took %v; waits are not bounded by the timeout", d)
+		}
+	})
+}
+
 func TestFailures(t *testing.T) {
 	t.Run("error reply", func(t *testing.T) {
 		srv, s := store(t, "", "")

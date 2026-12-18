@@ -234,12 +234,13 @@ minute's count passes the limit. The gateway needs only `INCR` and `EXPIRE` on k
 its prefix, for example `ACL SETUSER ubixgate on >password ~ubixgate:* +incr +expire`.
 
 Counting is a fixed window per minute, not a token bucket, so a user can make up to twice
-the limit across the turn of a minute. Calls share one connection, each waiting at most
-250ms for the server: one round trip per call, a few thousand calls a second on a local
-network, far more than a team's agents make. When the server cannot be reached, errors or is slow, the call is limited by the
-replica's own count instead, the gateway stops asking the server for five seconds, and
-`ubixgate_limit_store_errors_total` counts each such call; a warning is logged at most once
-a minute. The limit is never dropped, and calls are never refused because the server is
+the limit across the turn of a minute. Calls take turns on one connection, one round trip
+each: a few thousand calls a second on a local network, far more than a team's agents make.
+Each call gets 250ms in all, including its wait for a turn, a reconnect and `AUTH`. A call
+that cannot get a turn in time is limited by the replica's own count. When the server cannot
+be reached, errors or is too slow, the call is limited by the replica's own count too, and
+the gateway stops asking the server for five seconds. `ubixgate_limit_store_errors_total`
+counts every call limited this way; a warning is logged at most once a minute. The limit is never dropped, and calls are never refused because the server is
 down, so `/readyz` does not check it.
 
 ### Forwarding groups

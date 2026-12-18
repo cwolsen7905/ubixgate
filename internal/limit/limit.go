@@ -14,32 +14,45 @@ import (
 	"time"
 )
 
-// Redis counts calls over one connection. Calls take turns on it, each bounded by Timeout;
-// after a failure the store is skipped for Backoff, so an outage costs one timeout, not one
-// per call.
+// Redis counts calls over one connection. Calls take turns on it; each call, including its
+// wait for a turn, a reconnect and AUTH, ends by Timeout. After a failure the store is
+// skipped for Backoff, so an outage costs one timeout, not one per call.
 type Redis struct {
 	Addr, Username, Password, Prefix string
 	TLS                              bool
 	Timeout, Backoff                 time.Duration
 
-	mu    sync.Mutex
+	once  sync.Once
+	turn  chan struct{} // holds one token: the connection's turn
 	conn  net.Conn
 	r     *bufio.Reader
 	until time.Time // skip the store until then
 }
 
-// ErrSkipped is returned while the store is backing off after a failure.
-var ErrSkipped = errors.New("limit store: backing off after an error")
+// ErrSkipped is returned while the store is backing off after a failure, and ErrBusy when
+// other calls held the connection until the deadline.
+var (
+	ErrSkipped = errors.New("limit store: backing off after an error")
+	ErrBusy    = errors.New("limit store: busy")
+)
 
 // Count adds a call for user in the current minute and returns the minute's count.
 func (s *Redis) Count(user string) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.once.Do(func() { s.turn = make(chan struct{}, 1) })
+	wait := time.NewTimer(s.Timeout)
+	defer wait.Stop()
+	deadline := time.Now().Add(s.Timeout)
+	select {
+	case s.turn <- struct{}{}:
+		defer func() { <-s.turn }()
+	case <-wait.C:
+		return 0, ErrBusy
+	}
 	now := time.Now()
 	if now.Before(s.until) {
 		return 0, ErrSkipped
 	}
-	n, err := s.count(user, now)
+	n, err := s.count(user, now, deadline)
 	if err != nil {
 		if s.conn != nil {
 			_ = s.conn.Close()
@@ -50,13 +63,13 @@ func (s *Redis) Count(user string) (int64, error) {
 	return n, err
 }
 
-func (s *Redis) count(user string, now time.Time) (int64, error) {
+func (s *Redis) count(user string, now, deadline time.Time) (int64, error) {
 	if s.conn == nil {
-		if err := s.dial(); err != nil {
+		if err := s.dial(deadline); err != nil {
 			return 0, err
 		}
 	}
-	_ = s.conn.SetDeadline(now.Add(s.Timeout))
+	_ = s.conn.SetDeadline(deadline)
 	key := s.Prefix + "limit:" + user + ":" + strconv.FormatInt(now.Unix()/60, 10)
 	// The key outlives its minute by one more, then expires; both commands in one write.
 	if _, err := s.conn.Write(append(command("INCR", key), command("EXPIRE", key, "120")...)); err != nil {
@@ -69,8 +82,8 @@ func (s *Redis) count(user string, now time.Time) (int64, error) {
 	return n, err
 }
 
-func (s *Redis) dial() error {
-	d := &net.Dialer{Timeout: s.Timeout}
+func (s *Redis) dial(deadline time.Time) error {
+	d := &net.Dialer{Deadline: deadline}
 	var c net.Conn
 	var err error
 	if s.TLS {
@@ -90,7 +103,7 @@ func (s *Redis) dial() error {
 	if s.Username != "" {
 		auth = []string{"AUTH", s.Username, s.Password}
 	}
-	_ = c.SetDeadline(time.Now().Add(s.Timeout))
+	_ = c.SetDeadline(deadline)
 	if _, err = c.Write(command(auth...)); err == nil {
 		_, err = s.reply()
 	}
