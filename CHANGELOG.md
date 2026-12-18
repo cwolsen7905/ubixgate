@@ -8,6 +8,20 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+### Added
+
+- Token exchange (RFC 8693): with `credential.exchange`, an HTTP upstream's token for
+  each call is exchanged at the identity provider for the caller's own token, so the
+  upstream acts as that person without a secret stored per user. Cached per user, never
+  past the caller's token's expiry; a provider refusal is `denied`, an outage
+  `upstream_error`. Client authentication by client secret from Vault.
+
+### Interface changes
+
+- Config: `credential.exchange` (`token_url`, `audience`, `resource`, `scope`,
+  `client_id`, `client_secret`, `timeout`) on an HTTP upstream, with `catalog_path` and
+  `field` and no `path`.
+
 ## [0.2.0-beta.1] - 2026-12-17
 
 The minor number moves because this beta adds capability: per-user stdio credentials

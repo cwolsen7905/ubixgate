@@ -54,8 +54,10 @@ For each `tools/call`, in one place:
    `denied by rule contractors-no-writes`. A per-user call limit applies here too.
 4. **Inject and forward.** The upstream's credential is read from Vault (cached briefly)
    and attached: as a header for HTTP upstreams, as an environment variable when a stdio
-   upstream is started. **The caller's own token is never sent upstream.** An HTTP
-   upstream may also be sent some of the caller's groups (see "Forwarding groups").
+   upstream is started. **The caller's own token is never sent upstream.** With token
+   exchange it goes to the identity provider that issued it, to get a different token for
+   the upstream, and nowhere else. An HTTP upstream may also be sent some of the caller's
+   groups (see "Forwarding groups").
 5. **Audit.** Exactly one record per call, whatever the outcome.
 
 `tools/list` runs authentication and the policy too: each caller gets only the tools some
@@ -211,6 +213,55 @@ the next call arrives) or to make room when `max_processes` are running, the lea
 recently used idle one first. When every process has a call in flight, a new caller's
 call fails with `upstream_error` rather than wait. The processes all run as the gateway's
 own operating system user, so they are separated as processes, not by permissions.
+
+### Token exchange
+
+Instead of a secret an administrator stores for each person, an HTTP upstream's token can
+come from the identity provider itself. With `credential.exchange`, each call trades the
+caller's own token at the provider's token endpoint (RFC 8693) for one issued for the
+upstream, naming the same person, and sends that:
+
+```yaml
+  - name: tickets
+    transport: http
+    url: https://tickets.example.com/mcp
+    credential:
+      catalog_path: secret/data/mcp/tickets   # the service secret that lists tools
+      field: token
+      format: "Bearer {value}"
+      exchange:
+        token_url: https://idp.example.com/realms/work/protocol/openid-connect/token
+        audience: tickets                     # or resource: (RFC 8707), or both
+        # scope: "tickets.read"               # optional
+        client_id: ubixgate
+        client_secret: { path: secret/data/ubixgate/idp-client, field: secret }
+        # timeout: 5s                         # per request to the provider
+```
+
+The gateway authenticates to the provider as `client_id`, with a client secret read from
+Vault, and asks for an access token for `audience` (and `resource` or `scope` if set). The
+provider decides whether this client may exchange for that audience and for this person;
+the gateway's policy still decides first whether the call may happen at all. The result
+is cached per user until 30 seconds before it expires, and never past the caller's own
+token's expiry; one exchange runs per user at a time. If the upstream answers 401, the
+cached token is dropped and the call is retried once with a new exchange.
+
+| Outcome | Audit status | Reason |
+|---|---|---|
+| The provider refuses (`invalid_grant`, `access_denied`, `invalid_target`) | `denied` | `credential_unavailable` |
+| The provider cannot be reached, answers 5xx or anything else, or the client secret is missing | `upstream_error` | `credential_unavailable` |
+
+The catalog secret is never used for a call. Exchange needs `identity.mode: jwt`, an
+HTTP upstream and an `https` token URL (`http` only on a loopback host). Neither the
+caller's token, the issued token nor the client secret is logged or audited.
+
+Tested against an in-process fake provider only, with `client_secret` authentication in
+HTTP Basic (RFC 6749 section 2.3.1). Keycloak 26.2 and later support standard token
+exchange: give the gateway a confidential client with token exchange enabled, and allow
+it the upstream's audience. Keycloak also expects the caller's token to name that client
+in its `aud`, beside the gateway's own URL (an audience mapper on the agents' client).
+This setup has not been tried against a real Keycloak yet. `private_key_jwt` client
+authentication is not built.
 
 ### Forwarding groups
 
@@ -459,7 +510,7 @@ policy allows can still do everything that call can do.
 | A user calling tools outside their role | Deny by default, checked on every call on the server side, not only in the listing |
 | Finding out which tools exist | Each caller sees only their own tools; hidden and unknown tools are refused alike |
 | Forged tokens, or tokens minted for another service | Signature, issuer, expiry and audience are checked; only RS256 and ES256 |
-| The gateway acting as a confused deputy | The caller's token is never forwarded upstream |
+| The gateway acting as a confused deputy | The caller's token is never forwarded upstream; with token exchange the upstream gets a token issued for it, naming the caller |
 | Not knowing who did what | One audit record per call with the person, client and deciding rule |
 | One user exhausting an upstream | A per-user call limit |
 
@@ -499,7 +550,7 @@ policy allows can still do everything that call can do.
 | Area | State |
 |---|---|
 | Vault servers | Tested against uBixVault (1.7.0, in CI through the Compose demo) and HashiCorp Vault (1.18, in CI against a dev-mode container). The HashiCorp run covers AppRole login, KV v2 reads, token renewal, a database lease and its revoke; the `kubernetes` and `token` logins are tested against fakes only. Other Vault-compatible servers (OpenBao and the like) are untried. See [docs/vault.md](docs/vault.md) |
-| Upstream credentials | One service credential per upstream, or, for HTTP upstreams, one per user read from a `{user}` path, which an administrator stores in Vault for each person. With a service credential, upstream logs see the gateway and the audit log is the per-user record. Exchanging the caller's token at the identity provider for one per upstream (RFC 8693) is not built. A per-user stdio upstream runs one process per caller, all as the gateway's own OS user |
+| Upstream credentials | One service credential per upstream, or, for HTTP upstreams, one per user read from a `{user}` path, which an administrator stores in Vault for each person, or, for HTTP upstreams, one per user by token exchange at the identity provider (RFC 8693). With a service credential, upstream logs see the gateway and the audit log is the per-user record. Token exchange is tested against a fake provider only, and authenticates with a client secret; `private_key_jwt` is not built. A per-user stdio upstream runs one process per caller, all as the gateway's own OS user |
 | Policy engine | The YAML rules only. The evaluator sits behind one interface so another engine could be added |
 | Leases | A dynamic secret's lease caps the cache, read from the envelope (HashiCorp Vault) or from inside `data` (uBixVault). A lease the gateway stops using is revoked: after the longest upstream timeout when the cache replaces or drops it (an expired value nobody asks for again is dropped within a minute), when a stdio process holding it stops, and at shutdown. A revoke that fails is logged and the lease expires on its own. A gateway that is killed revokes nothing |
 | Requests to the client | Elicitation, sampling and roots pass through only between a 2026-07-28 client and a 2026-07-28 upstream, when a rule allows them. Clients and upstreams on 2025-11-25 are refused them. Without a shared `request_state_key_file`, a retry must reach the same replica |
@@ -523,6 +574,7 @@ that way: it should be readable in an afternoon. Start with
 | `internal/policy` | Rule matching and catalog filtering |
 | `internal/secrets` | Vault-API client and credential cache |
 | `internal/upstream` | stdio and HTTP upstream clients, credential injection |
+| `internal/exchange` | RFC 8693 token exchange at the identity provider, cached per user |
 | `internal/gateway` | The MCP front and the per-call steps; assembly from config |
 | `internal/audit` | Records, redaction, the JSON-lines sink |
 | `internal/config`, `internal/ops` | The YAML file; health, readiness, metrics, logging |

@@ -15,7 +15,8 @@ For every call the gateway authenticates the caller (OIDC/JWT via JWKS, or a sta
 for local development only), filters the aggregated `server__tool` catalog by policy,
 authorizes the call against a deny-by-default YAML rule list, injects the upstream's
 credential from a Vault-API server at call time, forwards the call, and writes one
-JSON-lines audit record. The client's token is never forwarded upstream.
+JSON-lines audit record. The client's token is never forwarded upstream; with token
+exchange it goes only to the identity provider that issued it.
 
 Not in the beta: an admin UI, multi-tenancy, SAML or SCIM, response content filtering,
 plugins, OPA or CEL policy engines. Do not build them; ask the maintainer. The maintainer
@@ -36,6 +37,7 @@ targets, `make dist` their archives and `SHA256SUMS`.
 | `internal/identity` | JWT and static-token validation, claims to a `Principal`, protected resource metadata |
 | `internal/policy` | Rule matching, catalog filtering, the `Decider` interface |
 | `internal/upstream` | stdio and Streamable HTTP clients, catalog refresh, process restarts |
+| `internal/exchange` | RFC 8693 token exchange for an upstream's token, cached per user |
 | `internal/secrets` | A small Vault-API client: login, read, renew, TTL cache |
 | `internal/gateway` | The MCP server front: list and call, the per-call steps |
 | `internal/audit` | Record type, redaction, JSON-lines sink |
