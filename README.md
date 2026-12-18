@@ -168,7 +168,7 @@ upstreams:
     env: { SHEPHERD_HOME: /data/shepherd }
     # credential: { path: ..., field: ..., env: SOME_TOKEN }   # stdio: passed as an env var
 
-limits: { per_user_per_minute: 120 }       # in memory, per replica
+limits: { per_user_per_minute: 120 }       # per replica, or shared: see "One limit for every replica"
 request_state_key_file: /run/state_key     # optional; see "Requests to the client" below
 audit: { sink: file, path: /var/log/ubixgate/audit.jsonl }   # or sink: stdout
 # tracing: { endpoint: http://collector:4318, sample_ratio: 0.1 }   # OpenTelemetry; off when absent
@@ -211,6 +211,37 @@ the next call arrives) or to make room when `max_processes` are running, the lea
 recently used idle one first. When every process has a call in flight, a new caller's
 call fails with `upstream_error` rather than wait. The processes all run as the gateway's
 own operating system user, so they are separated as processes, not by permissions.
+
+### One limit for every replica
+
+`per_user_per_minute` is counted in memory, so with three replicas a user gets three times
+the limit. To share one count, point every replica at the same Redis or Valkey server:
+
+```yaml
+limits:
+  per_user_per_minute: 120
+  redis:
+    address: valkey:6379
+    username: ubixgate                       # optional; an ACL user
+    password_file: /run/secrets/valkey_password   # optional
+    tls: false
+    key_prefix: "ubixgate:"                  # the default
+```
+
+Each call adds one to a key named for the user and the current minute
+(`ubixgate:limit:<user>:<minute>`, expiring after two minutes), and is refused once the
+minute's count passes the limit. The gateway needs only `INCR` and `EXPIRE` on keys under
+its prefix, for example `ACL SETUSER ubixgate on >password ~ubixgate:* +incr +expire`.
+
+Counting is a fixed window per minute, not a token bucket, so a user can make up to twice
+the limit across the turn of a minute. Calls take turns on one connection, one round trip
+each: a few thousand calls a second on a local network, far more than a team's agents make.
+Each call gets 250ms in all, including its wait for a turn, a reconnect and `AUTH`. A call
+that cannot get a turn in time is limited by the replica's own count. When the server cannot
+be reached, errors or is too slow, the call is limited by the replica's own count too, and
+the gateway stops asking the server for five seconds. `ubixgate_limit_store_errors_total`
+counts every call limited this way; a warning is logged at most once a minute. The limit is never dropped, and calls are never refused because the server is
+down, so `/readyz` does not check it.
 
 ### Forwarding groups
 
@@ -424,7 +455,7 @@ docker build -t ubixgate .                   # distroless, non-root; or use the 
 | `/.well-known/oauth-protected-resource/mcp` | RFC 9728 metadata naming the issuer |
 | `/healthz` | The process is up |
 | `/readyz` | Every upstream connected and listed, and Vault healthy; otherwise 503 naming what is not |
-| `/metrics` | Prometheus: `ubixgate_tool_calls_total{server,decision,status}`, `ubixgate_tool_call_duration_seconds`, `ubixgate_auth_failures_total`, `ubixgate_upstream_up`, `ubixgate_shadow_matches_total{rule}` |
+| `/metrics` | Prometheus: `ubixgate_tool_calls_total{server,decision,status}`, `ubixgate_tool_call_duration_seconds`, `ubixgate_auth_failures_total`, `ubixgate_upstream_up`, `ubixgate_shadow_matches_total{rule}`, `ubixgate_limit_store_errors_total` |
 
 With a `tracing` block, each MCP request is traced with OpenTelemetry and exported over
 OTLP/HTTP: spans for the request, `auth`, `tools/call`, `policy`, `credential` (HTTP
@@ -491,7 +522,8 @@ policy allows can still do everything that call can do.
   file, or the whole file, and rewriting the log entirely by anyone who can also read
   the key. Keep the key off the log's host if you can, and the last chain value
   elsewhere. Ship the log off the host if that matters.
-- **Denial of service** beyond the per-user limit, which is per replica.
+- **Denial of service** beyond the per-user limit, which is per replica unless it is shared
+  through Redis or Valkey.
 - Anything an independent review would catch: **there has been none.**
 
 ## Limits of this beta
@@ -504,7 +536,7 @@ policy allows can still do everything that call can do.
 | Leases | A dynamic secret's lease caps the cache, read from the envelope (HashiCorp Vault) or from inside `data` (uBixVault). A lease the gateway stops using is revoked: after the longest upstream timeout when the cache replaces or drops it (an expired value nobody asks for again is dropped within a minute), when a stdio process holding it stops, and at shutdown. A revoke that fails is logged and the lease expires on its own. A gateway that is killed revokes nothing |
 | Requests to the client | Elicitation, sampling and roots pass through only between a 2026-07-28 client and a 2026-07-28 upstream, when a rule allows them. Clients and upstreams on 2025-11-25 are refused them. Without a shared `request_state_key_file`, a retry must reach the same replica |
 | Identity | OIDC JWTs. No SAML or SCIM |
-| Not included | Admin UI, multi-tenancy, response filtering, plugins, rate limiting beyond the per-user limit |
+| Not included | Admin UI, multi-tenancy, response filtering, plugins, rate limiting beyond the per-user limit (which can be shared across replicas) |
 | Platforms | Linux and macOS are tested. On Windows the gateway builds and its Go tests pass in a weekly workflow, but no deployment has been tried. Two differences there: `SIGHUP` reload does not exist, so a policy change needs a restart, and the audit file is not made private (it takes its directory's access list, so restrict that directory) |
 
 ## Develop
@@ -525,6 +557,7 @@ that way: it should be readable in an afternoon. Start with
 | `internal/upstream` | stdio and HTTP upstream clients, credential injection |
 | `internal/gateway` | The MCP front and the per-call steps; assembly from config |
 | `internal/audit` | Records, redaction, the JSON-lines sink |
+| `internal/limit` | The per-user call count shared through Redis or Valkey |
 | `internal/config`, `internal/ops` | The YAML file; health, readiness, metrics, logging |
 | `test/` | End-to-end tests with an in-process IdP, Vault and upstreams over both transports and both protocol revisions |
 

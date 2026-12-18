@@ -25,7 +25,9 @@ upstreams:
     command: [shepherd, mcp]
     env: { SHEPHERD_HOME: /data/shepherd }
 
-limits: { per_user_per_minute: 120 }
+limits:
+  per_user_per_minute: 120
+  redis: { address: "valkey:6379", username: ubixgate, password_file: /run/redis_password, tls: true }
 audit: { sink: file, path: /var/log/ubixgate/audit.jsonl }
 
 policy:

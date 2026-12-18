@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,10 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ubixsys/ubixgate/internal/limit"
+	"github.com/ubixsys/ubixgate/internal/ops"
+	"github.com/ubixsys/ubixgate/test/fakes"
 )
 
 func TestLimiter(t *testing.T) {
@@ -93,5 +99,59 @@ func TestLoadStateKey(t *testing.T) {
 	}
 	if k, err := loadStateKey(""); err != nil || len(k) != 32 {
 		t.Errorf("generated key: %d bytes, %v", len(k), err)
+	}
+}
+
+// Two gateways sharing one store share one limit; when the store fails, each falls back
+// to its own bucket, counts the failure and warns without the password.
+func TestSharedLimit(t *testing.T) {
+	srv, err := fakes.NewRedis("", "hunter2-redis")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	var logs bytes.Buffer
+	newGW := func() *Gateway {
+		st := &limit.Redis{Addr: srv.Addr, Password: "hunter2-redis", Timeout: 200 * time.Millisecond, Backoff: time.Minute}
+		return New(Options{PerUserRate: 3, SharedLimit: st, Metrics: ops.NewMetrics(), Log: slog.New(slog.NewTextHandler(&logs, nil))})
+	}
+	a, b := newGW(), newGW()
+	for i, g := range []*Gateway{a, b, a} {
+		if !g.limit.allow("alice") {
+			t.Fatalf("call %d refused within the shared limit", i+1)
+		}
+	}
+	if b.limit.allow("alice") || a.limit.allow("alice") {
+		t.Fatal("a fourth call allowed: the replicas do not share the limit")
+	}
+	if !b.limit.allow("bob") {
+		t.Error("the shared limit is per user")
+	}
+
+	srv.SetFail(true)
+	c := newGW()
+	for i := 0; i < 3; i++ {
+		if !c.limit.allow("carol") {
+			t.Fatalf("fallback call %d refused", i+1)
+		}
+	}
+	if c.limit.allow("carol") {
+		t.Error("with the store down, the replica's own limit does not apply")
+	}
+	got := 0.0
+	mfs, _ := c.opts.Metrics.Registry.Gather()
+	for _, mf := range mfs {
+		if mf.GetName() == "ubixgate_limit_store_errors_total" {
+			got = mf.GetMetric()[0].GetCounter().GetValue()
+		}
+	}
+	if got != 4 {
+		t.Errorf("limit store errors = %v, want 4", got)
+	}
+	if n := strings.Count(logs.String(), "call limit store unavailable"); n != 1 {
+		t.Errorf("warnings = %d, want 1 per minute:\n%s", n, logs.String())
+	}
+	if strings.Contains(logs.String(), "hunter2-redis") {
+		t.Error("the password reached the log")
 	}
 }

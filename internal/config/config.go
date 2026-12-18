@@ -129,7 +129,17 @@ func (c *Credential) PerUser() bool { return strings.Contains(c.Path, "{user}") 
 
 // Limits holds the per-user call limit.
 type Limits struct {
-	PerUserPerMinute int `yaml:"per_user_per_minute"` // 0 means no limit
+	PerUserPerMinute int    `yaml:"per_user_per_minute"` // 0 means no limit
+	Redis            *Redis `yaml:"redis"`               // optional: one limit shared by every replica
+}
+
+// Redis is the Redis or Valkey server that counts calls for every replica.
+type Redis struct {
+	Address      string `yaml:"address"` // host:port
+	Username     string `yaml:"username"`
+	PasswordFile string `yaml:"password_file"`
+	TLS          bool   `yaml:"tls"`
+	KeyPrefix    string `yaml:"key_prefix"` // default ubixgate:
 }
 
 // Audit says where audit records go.
@@ -357,6 +367,17 @@ func (c *Config) validate() error {
 
 	if c.Limits.PerUserPerMinute < 0 {
 		bad("limits.per_user_per_minute must not be negative")
+	}
+	if rd := c.Limits.Redis; rd != nil {
+		if c.Limits.PerUserPerMinute == 0 {
+			bad("limits.redis needs per_user_per_minute")
+		}
+		if h, p, err := net.SplitHostPort(rd.Address); err != nil || h == "" || p == "" {
+			bad("limits.redis.address must be host:port")
+		}
+		if rd.Username != "" && rd.PasswordFile == "" {
+			bad("limits.redis.username needs password_file")
+		}
 	}
 	switch c.Audit.Sink {
 	case "stdout":

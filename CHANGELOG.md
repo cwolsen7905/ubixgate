@@ -8,6 +8,19 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+### Added
+
+- One per-user call limit for every replica: with `limits.redis`, replicas count each
+  user's calls per minute in a shared Redis or Valkey server. If the server cannot be
+  reached, each replica falls back to its own count, and the new metric
+  `ubixgate_limit_store_errors_total` counts those calls. No new dependency: the gateway
+  speaks the few Redis commands it needs itself.
+
+### Interface changes
+
+- Config: `limits.redis` (`address`, `username`, `password_file`, `tls`, `key_prefix`).
+- Metrics: `ubixgate_limit_store_errors_total`.
+
 ## [0.2.0-beta.1] - 2026-12-17
 
 The minor number moves because this beta adds capability: per-user stdio credentials
