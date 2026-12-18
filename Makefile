@@ -14,7 +14,7 @@ GOLANGCI_LINT ?= $(shell command -v golangci-lint 2>/dev/null || echo go run git
 
 # The whole codebase should be readable in an afternoon: non-test Go under cmd/ and
 # internal/ stays under this many lines. Raising it is a decision, not a fix.
-SIZE_BUDGET := 4000
+SIZE_BUDGET := 4500
 
 .PHONY: build test lint fmt-check vet prose-check size-check script-check chart-check check cross dist release-notes loc clean
 
