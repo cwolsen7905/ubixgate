@@ -17,9 +17,10 @@ authorizes the call against a deny-by-default YAML rule list, injects the upstre
 credential from a Vault-API server at call time, forwards the call, and writes one
 JSON-lines audit record. The client's token is never forwarded upstream.
 
-Not in the beta: an admin UI, multi-tenancy, rate limiting beyond a simple per-user call
-limit, SAML or SCIM, response content filtering, plugins, token exchange for upstream credentials,
-OPA or CEL policy engines. Do not build them; ask the maintainer.
+Not in the beta: an admin UI, multi-tenancy, SAML or SCIM, response content filtering,
+plugins, OPA or CEL policy engines. Do not build them; ask the maintainer. The maintainer
+approved two items once on this list: token exchange for upstream credentials (RFC 8693), and
+sharing the per-user call limit across replicas through Redis or Valkey.
 
 ## Code
 
@@ -44,7 +45,7 @@ targets, `make dist` their archives and `SHA256SUMS`.
 
 Rules for the code:
 
-- **Size budget.** Non-test Go under `cmd/` and `internal/` stays under 4,000 lines
+- **Size budget.** Non-test Go under `cmd/` and `internal/` stays under 4,500 lines
   (`make size-check`, `make loc`). One person must be able to read it all in an afternoon.
   Prefer deleting code to adding it; raising the budget is the maintainer's call.
 - **Dependencies.** The official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk`), a

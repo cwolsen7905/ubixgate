@@ -513,7 +513,7 @@ policy allows can still do everything that call can do.
 make check    # gofmt, vet, golangci-lint, prose style, size budget, tests with -race
 ```
 
-The whole gateway is under 4,000 lines of non-test Go, and `make size-check` keeps it
+The whole gateway is under 4,500 lines of non-test Go, and `make size-check` keeps it
 that way: it should be readable in an afternoon. Start with
 [internal/gateway/gateway.go](internal/gateway/gateway.go), which runs every call.
 
