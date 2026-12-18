@@ -95,14 +95,17 @@ func (c *Client) Token(ctx context.Context, user, subject string, exp time.Time)
 	}
 }
 
-// Invalidate drops user's cached token, after the upstream refused it.
-func (c *Client) Invalidate(user string) {
+// Invalidate drops user's cached token if it is still token, the one the upstream
+// refused; a newer one another call already got is kept.
+func (c *Client) Invalidate(user, token string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e := c.cache[user]; e != nil {
 		select {
 		case <-e.ready:
-			delete(c.cache, user)
+			if e.token == token {
+				delete(c.cache, user)
+			}
 		default: // an exchange in flight replaces it anyway
 		}
 	}

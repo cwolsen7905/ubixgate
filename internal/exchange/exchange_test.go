@@ -60,7 +60,11 @@ func TestTokenCachedPerUser(t *testing.T) {
 	if _, err := c.Token(context.Background(), "erin", subjectToken, exp); err != nil || n.Load() != 2 {
 		t.Errorf("erin: %v, exchanges = %d, want her own", err, n.Load())
 	}
-	c.Invalidate("carol")
+	c.Invalidate("carol", "an older token") // a late 401 for a token already replaced
+	if _, err := c.Token(context.Background(), "carol", subjectToken, exp); err != nil || n.Load() != 2 {
+		t.Errorf("after a stale Invalidate: %v, exchanges = %d, want 2", err, n.Load())
+	}
+	c.Invalidate("carol", "issued")
 	if _, err := c.Token(context.Background(), "carol", subjectToken, exp); err != nil || n.Load() != 3 {
 		t.Errorf("after Invalidate: %v, exchanges = %d, want 3", err, n.Load())
 	}

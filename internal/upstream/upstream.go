@@ -462,11 +462,12 @@ func (t *credTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	user, isCall := req.Context().Value(callerKey{}).(string)
 	exch := t.ex != nil && isCall
+	var sent string // the exchanged token the last attempt sent
 	send := func() (*http.Response, error) {
 		var v string
 		if exch {
-			v, err = exchanged(req.Context(), t.ex, user)
-			v = strings.ReplaceAll(cred.Format, "{value}", v)
+			sent, err = exchanged(req.Context(), t.ex, user)
+			v = strings.ReplaceAll(cred.Format, "{value}", sent)
 		} else {
 			v, err = t.creds.Get(req.Context(), cred)
 		}
@@ -488,7 +489,7 @@ func (t *credTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	_ = resp.Body.Close()
 	if exch {
-		t.ex.Invalidate(user)
+		t.ex.Invalidate(user, sent)
 	} else {
 		t.creds.Invalidate(cred)
 	}
