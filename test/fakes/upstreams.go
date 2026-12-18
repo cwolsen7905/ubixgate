@@ -30,6 +30,9 @@ type Tickets struct {
 	Identity string // what the tool replies it is authenticated as
 	Versions []string
 	Users    map[string]string // personal tokens ("Bearer <token>") to the person they name
+	// Validate, if set, also accepts an Authorization value and names its person: tokens
+	// a fake IdP issued by exchange.
+	Validate func(authorization string) (user string, ok bool)
 
 	calls    []string // who each tool call was authenticated as
 	groups   []string // the X-Caller-Groups header each tool call carried
@@ -92,6 +95,9 @@ func (tk *Tickets) handler(versions []string, stateless bool) http.Handler {
 		tk.mu.Lock()
 		tk.seen = append(tk.seen, r.Header.Clone())
 		_, personal := tk.Users[r.Header.Get("Authorization")]
+		if tk.Validate != nil && !personal {
+			_, personal = tk.Validate(r.Header.Get("Authorization"))
+		}
 		ok := r.Header.Get("Authorization") == "Bearer "+tk.Token || personal
 		if !ok {
 			tk.refused++
@@ -115,6 +121,11 @@ func (tk *Tickets) CallGroups() []string {
 func (tk *Tickets) whoIs(auth string) string {
 	if u, ok := tk.Users[auth]; ok {
 		return u
+	}
+	if tk.Validate != nil {
+		if u, ok := tk.Validate(auth); ok {
+			return u
+		}
 	}
 	return tk.Identity
 }

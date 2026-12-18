@@ -149,7 +149,7 @@ func (j *JWT) Authenticate(ctx context.Context, token string) (policy.Principal,
 		return policy.Principal{}, unauth("token not valid before %s", nbf.UTC().Format(time.RFC3339))
 	}
 
-	p := policy.Principal{Groups: stringList(claims[j.cfg.Claims.Groups])}
+	p := policy.Principal{Groups: stringList(claims[j.cfg.Claims.Groups]), Expires: exp}
 	p.User, _ = claims[j.cfg.Claims.User].(string)
 	if p.User == "" {
 		return policy.Principal{}, unauth("claim %q (the user) is missing", j.cfg.Claims.User)

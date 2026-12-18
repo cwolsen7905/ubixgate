@@ -17,6 +17,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"time"
 )
@@ -32,6 +33,132 @@ type IdP struct {
 	rsaKey  *rsa.PrivateKey
 	ecKey   *ecdsa.PrivateKey
 	fetches int
+
+	// Token exchange (RFC 8693) at /token, for one confidential client.
+	clientID, clientSecret string
+	audience               string          // the only audience the client may exchange for
+	refuse                 map[string]bool // users the IdP will not exchange for
+	issued                 map[string]string
+	exchanges              int
+	exchangeDown           bool
+	exchangeTTL            int64
+}
+
+// TokenURL is the token endpoint.
+func (idp *IdP) TokenURL() string { return idp.Issuer + "/token" }
+
+// AllowExchange lets client (with secret) exchange tokens for audience, ttl seconds each.
+func (idp *IdP) AllowExchange(client, secret, audience string, ttl int64) {
+	idp.mu.Lock()
+	defer idp.mu.Unlock()
+	idp.clientID, idp.clientSecret, idp.audience, idp.exchangeTTL = client, secret, audience, ttl
+	idp.refuse, idp.issued = map[string]bool{}, map[string]string{}
+}
+
+// RefuseExchange makes the IdP answer access_denied for user's exchanges.
+func (idp *IdP) RefuseExchange(user string) {
+	idp.mu.Lock()
+	defer idp.mu.Unlock()
+	idp.refuse[user] = true
+}
+
+// SetExchangeDown makes /token answer 503.
+func (idp *IdP) SetExchangeDown(down bool) {
+	idp.mu.Lock()
+	defer idp.mu.Unlock()
+	idp.exchangeDown = down
+}
+
+// Exchanges reports how many tokens /token has issued.
+func (idp *IdP) Exchanges() int {
+	idp.mu.Lock()
+	defer idp.mu.Unlock()
+	return idp.exchanges
+}
+
+// Revoke forgets every token issued for user, as an IdP revoking them early would.
+func (idp *IdP) Revoke(user string) {
+	idp.mu.Lock()
+	defer idp.mu.Unlock()
+	for tok, u := range idp.issued {
+		if u == user {
+			delete(idp.issued, tok)
+		}
+	}
+}
+
+// Issued names the user an exchanged "Bearer <token>" was issued for.
+func (idp *IdP) Issued(authorization string) (string, bool) {
+	idp.mu.Lock()
+	defer idp.mu.Unlock()
+	u, ok := idp.issued[strings.TrimPrefix(authorization, "Bearer ")]
+	return u, ok
+}
+
+// exchange serves /token: it checks the client, the grant and the subject token's
+// signature and issuer, then issues an opaque token naming the subject's user.
+func (idp *IdP) exchange(w http.ResponseWriter, r *http.Request) {
+	fail := func(code int, e string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": e})
+	}
+	id, secret, _ := r.BasicAuth()
+	idp.mu.Lock()
+	defer idp.mu.Unlock()
+	switch {
+	case idp.exchangeDown:
+		fail(http.StatusServiceUnavailable, "temporarily_unavailable")
+		return
+	case idp.clientID == "" || id != idp.clientID || secret != idp.clientSecret:
+		fail(http.StatusUnauthorized, "invalid_client")
+		return
+	case r.PostFormValue("grant_type") != "urn:ietf:params:oauth:grant-type:token-exchange" ||
+		r.PostFormValue("subject_token_type") != "urn:ietf:params:oauth:token-type:access_token":
+		fail(http.StatusBadRequest, "invalid_request")
+		return
+	case r.PostFormValue("audience") != idp.audience:
+		fail(http.StatusBadRequest, "invalid_target")
+		return
+	}
+	user, ok := idp.subject(r.PostFormValue("subject_token"))
+	switch {
+	case !ok:
+		fail(http.StatusBadRequest, "invalid_grant")
+		return
+	case idp.refuse[user]:
+		fail(http.StatusForbidden, "access_denied")
+		return
+	}
+	idp.exchanges++
+	tok := fmt.Sprintf("xt-%s-%d", user, idp.exchanges)
+	idp.issued[tok] = user
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": tok, "token_type": "Bearer",
+		"issued_token_type": "urn:ietf:params:oauth:token-type:access_token", "expires_in": idp.exchangeTTL})
+}
+
+// subject checks an RS256 token this IdP minted and returns its sub. Called with mu held.
+func (idp *IdP) subject(token string) (string, bool) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "", false
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err != nil || rsa.VerifyPKCS1v15(&idp.rsaKey.PublicKey, crypto.SHA256, sum[:], sig) != nil {
+		return "", false
+	}
+	var claims struct {
+		Iss string `json:"iss"`
+		Sub string `json:"sub"`
+		Exp int64  `json:"exp"`
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil || json.Unmarshal(b, &claims) != nil || claims.Iss != idp.Issuer || time.Now().Unix() > claims.Exp {
+		return "", false
+	}
+	return claims.Sub, claims.Sub != ""
 }
 
 // NewIdP starts a fake IdP on a loopback port. Close it with Server.Close.
@@ -74,6 +201,10 @@ func (idp *IdP) kid(alg string) string { return fmt.Sprintf("%s-%d", alg, idp.ge
 
 // ServeHTTP serves /jwks.
 func (idp *IdP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/token" && r.Method == http.MethodPost {
+		idp.exchange(w, r)
+		return
+	}
 	if r.URL.Path != "/jwks" {
 		http.NotFound(w, r)
 		return

@@ -85,6 +85,11 @@ policy:
       when: { groups: [personal] }
       server: mine
       tools: ["*"]
+    - name: personal-exchange
+      effect: allow
+      when: { groups: [personal] }
+      server: exch
+      tools: ["*"]
     - name: personal-stdio
       effect: allow
       when: { groups: [personal] }
@@ -117,6 +122,9 @@ func start(t *testing.T, ticketVersions []string) *env {
 			Users: map[string]string{"Bearer carol-own-token": "carol", "Bearer erin-own-token": "erin"}}}
 	t.Cleanup(e.idp.Server.Close)
 	t.Cleanup(e.vault.Server.Close)
+	e.idp.AllowExchange("ubixgate", "gw-client-secret", "tickets-api", 300)
+	e.tickets.Validate = e.idp.Issued
+	e.vault.Put("secret/data/mcp/exch-client", map[string]any{"secret": "gw-client-secret"})
 	e.vault.Put("secret/data/mcp/tickets", map[string]any{"token": "svc-secret-1"})
 	// A dynamic secret, leased as uBixVault's database engine leases them.
 	e.vault.PutDynamic("secret/data/mcp/stdio", map[string]any{"token": "stdio-secret-1"}, 3600, false)
@@ -164,6 +172,15 @@ upstreams:
     url: %s/mcp
     credential: { path: "secret/data/mcp/mine/{user}", catalog_path: secret/data/mcp/tickets, field: token, format: "Bearer {value}" }
     forward_groups: { header: X-Caller-Groups, only: [personal] }
+  - name: exch
+    transport: http
+    url: %s/mcp
+    credential:
+      catalog_path: secret/data/mcp/tickets
+      field: token
+      format: "Bearer {value}"
+      exchange: { token_url: %s, audience: tickets-api, client_id: ubixgate,
+                  client_secret: { path: secret/data/mcp/exch-client, field: secret } }
   - name: stdio
     transport: stdio
     command: [%q]
@@ -184,7 +201,7 @@ upstreams:
     idle_timeout: 1s
 audit: { sink: file, path: %s, chain_key_file: %s }
 `, e.url, e.idp.Issuer, e.idp.JWKSURL(), e.vault.Server.URL, write("role", e.vault.RoleID),
-		write("secret", e.vault.SecretID), up.URL, mine.URL, exe, stdioEnv, exe, stdioEnv, exe, stdioEnv, e.audit, write("chain", chainKey)) + policyYAML
+		write("secret", e.vault.SecretID), up.URL, mine.URL, mine.URL, e.idp.TokenURL(), exe, stdioEnv, exe, stdioEnv, exe, stdioEnv, e.audit, write("chain", chainKey)) + policyYAML
 	cfg, err := config.Parse([]byte(cfgYAML))
 	if err != nil {
 		t.Fatal(err)
@@ -908,5 +925,72 @@ func TestTracing(t *testing.T) {
 	// The upstream received W3C trace context for the same trace.
 	if callSpan != nil && !e.tickets.SawHeaderValue(callSpan.SpanContext().TraceID().String()) {
 		t.Error("no traceparent for the call's trace reached the upstream")
+	}
+}
+
+// An exchange credential trades the caller's token at the IdP for one naming them, per
+// call, cached per user; the upstream never sees the caller's token, a refusal is denied,
+// an IdP outage is an upstream error, and a token the upstream rejects is exchanged again.
+func TestTokenExchange(t *testing.T) {
+	e := start(t, nil)
+	args := map[string]any{"project": "myorg/web"}
+	var subjects []string
+	for _, user := range []string{"carol", "erin", "carol"} {
+		tok := e.token(user, "personal")
+		subjects = append(subjects, tok)
+		s := e.connect(t, tok, "")
+		if text, isErr := call(t, s, "exch__ticket_list", args); isErr || !strings.HasPrefix(text, "authenticated as "+user+":") {
+			t.Errorf("%s: %q", user, text)
+		}
+	}
+	if n := e.idp.Exchanges(); n != 2 {
+		t.Errorf("exchanges = %d, want 2: carol's second call should reuse her token", n)
+	}
+	for _, tok := range subjects {
+		if e.tickets.SawHeaderValue("Bearer " + tok) {
+			t.Error("the upstream received a caller's own token")
+		}
+	}
+	// The IdP revokes carol's token early: the upstream answers 401 and the gateway
+	// exchanges once more.
+	e.idp.Revoke("carol")
+	if text, isErr := call(t, e.connect(t, e.token("carol", "personal"), ""), "exch__ticket_list", args); isErr {
+		t.Errorf("carol after revocation: %q", text)
+	}
+	if n := e.idp.Exchanges(); n != 3 {
+		t.Errorf("exchanges = %d, want 3", n)
+	}
+	e.idp.RefuseExchange("dave")
+	if text, isErr := call(t, e.connect(t, e.token("dave", "personal"), ""), "exch__ticket_list", args); !isErr || text != "upstream error: credential unavailable" {
+		t.Errorf("dave: %q", text)
+	}
+	e.idp.SetExchangeDown(true)
+	if _, isErr := call(t, e.connect(t, e.token("frank", "personal"), ""), "exch__ticket_list", args); !isErr {
+		t.Error("frank: the call should fail while the IdP is down")
+	}
+	e.idp.SetExchangeDown(false)
+	for _, who := range e.tickets.Calls() {
+		if who == "dave" || who == "frank" || who == "svc-tickets" {
+			t.Errorf("the upstream ran a call as %s", who)
+		}
+	}
+	var got []string
+	for _, r := range readAudit(t, e.audit) {
+		if r.Server == "exch" {
+			got = append(got, r.Status+"/"+r.Reason)
+		}
+	}
+	want := []string{"ok/", "ok/", "ok/", "ok/", "denied/credential_unavailable", "upstream_error/credential_unavailable"}
+	if !slices.Equal(got, want) {
+		t.Errorf("audit = %v, want %v", got, want)
+	}
+	raw, err := os.ReadFile(e.audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range append(subjects, "xt-", "gw-client-secret") {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("the audit log holds a token or secret (%.12s...)", secret)
+		}
 	}
 }

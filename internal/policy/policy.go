@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"time"
 )
 
 // Names of the built-in rules. A configured rule may not use them.
@@ -39,9 +40,10 @@ const (
 // Principal is who is acting: an authenticated user, their groups, and the client
 // they are using (from a signed claim, so attribution rather than a boundary).
 type Principal struct {
-	User   string
-	Groups []string
-	Client string
+	User    string
+	Groups  []string
+	Client  string
+	Expires time.Time // when the caller's token expires; zero for static tokens
 }
 
 // ClientRequestKinds are what an upstream may ask of the caller's client during a call.
