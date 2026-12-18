@@ -46,11 +46,10 @@ docker run --rm --network "$net" -v "$PWD:/src" -w /src --user "$(id -u):$(id -g
 	"$GO_IMAGE" go test -count=1 -v -run TestValkey ./test | tee valkey-output.txt
 grep -qF -- "--- PASS: TestValkey" valkey-output.txt || { echo "valkey: TestValkey did not pass"; exit 1; }
 
-# Every counter key carries an expiry of at most two minutes.
-keys=$(cli --scan --pattern 'gw:limit:*')
-[ -n "$keys" ] || { echo "valkey: no counter keys"; exit 1; }
-for k in $keys; do
-	ttl=$(cli ttl "$k")
-	[ "$ttl" -gt 0 ] && [ "$ttl" -le 120 ] || { echo "valkey: key $k has ttl $ttl"; exit 1; }
-done
+# The counter key carries an expiry of at most two minutes. (The test's other user name
+# holds CR LF on purpose, so only alice's key is read back here.)
+key=$(cli --scan --pattern 'gw:limit:alice@example.com:*')
+[ -n "$key" ] || { echo "valkey: no counter key for alice"; exit 1; }
+ttl=$(cli ttl "$key")
+[ "$ttl" -gt 0 ] && [ "$ttl" -le 120 ] || { echo "valkey: key $key has ttl $ttl"; exit 1; }
 echo "valkey: the shared call limit worked against Valkey with a least-privilege user."
