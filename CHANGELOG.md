@@ -8,6 +8,11 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+## [0.3.0-beta.1] - 2026-12-18
+
+The minor number moves because this beta adds capability: token exchange and a call
+limit shared by every replica. Existing configs keep working unchanged.
+
 ### Added
 
 - Token exchange (RFC 8693): with `credential.exchange`, an HTTP upstream's token for
