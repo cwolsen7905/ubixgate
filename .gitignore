@@ -4,3 +4,4 @@ dist/
 .chart-check/
 demo-output.txt
 hashicorp-vault-output.txt
+valkey-output.txt

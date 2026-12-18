@@ -24,6 +24,9 @@ type Metrics struct {
 	AuthFailures prometheus.Counter
 	UpstreamUp   *prometheus.GaugeVec   // upstream
 	ShadowHits   *prometheus.CounterVec // rule
+	// LimitStoreErrors counts calls limited by this replica alone because the shared
+	// store failed or was backing off.
+	LimitStoreErrors prometheus.Counter
 }
 
 // NewMetrics registers the series on a fresh registry, with Go and process collectors.
@@ -46,8 +49,11 @@ func NewMetrics() *Metrics {
 		ShadowHits: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "ubixgate_shadow_matches_total", Help: "Calls a shadow rule would have denied, by rule.",
 		}, []string{"rule"}),
+		LimitStoreErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "ubixgate_limit_store_errors_total", Help: "Calls limited per replica because the shared limit store failed.",
+		}),
 	}
-	m.Registry.MustRegister(m.Calls, m.CallDuration, m.AuthFailures, m.UpstreamUp, m.ShadowHits,
+	m.Registry.MustRegister(m.Calls, m.CallDuration, m.AuthFailures, m.UpstreamUp, m.ShadowHits, m.LimitStoreErrors,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
