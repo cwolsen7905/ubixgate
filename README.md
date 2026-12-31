@@ -379,7 +379,7 @@ policy:
 | Listing | A tool is listed if an allow rule matches it (ignoring `args`) and no deny rule without `args` matches it. So a listed tool can still be denied for its arguments. |
 | Client requests | A rule with `client_requests` applies only to those requests, never to calls; a rule without it applies only to calls. See below. |
 | Unknown tools | Answered as the policy would answer that name, so probing reveals nothing beyond your own list. The audit log records `unknown-tool`. |
-| Shadow rules | A deny rule with `shadow: true` decides nothing: the call goes on as if the rule were absent, and when it matches, the audit record names it in `shadow_rule` and `ubixgate_shadow_matches_total{rule}` counts it. It hides no tool from the listing. Only deny rules may be shadow rules. See below. |
+| Shadow rules | A deny rule with `shadow: true` decides nothing: the call goes on as if the rule were absent, and when it matches, the audit record lists it in `shadow_rules` and `ubixgate_shadow_matches_total{rule}` counts it. It hides no tool from the listing. Only deny rules may be shadow rules. See below. |
 | Reload | `SIGHUP` reloads the policy atomically. A file that fails validation is logged and ignored. Other changes need a restart. |
 
 ### Trying a rule before enforcing it
@@ -396,7 +396,7 @@ read what it would have stopped:
 ```
 
 ```sh
-$ jq -c 'select(.shadow_rule == "no-deletes-yet") | {user, tool, rule}' audit.jsonl
+$ jq -c 'select(.shadow_rules // [] | index("no-deletes-yet")) | {user, tool, rule}' audit.jsonl
 ```
 
 When the list holds only calls you mean to stop, delete the `shadow` line and reload. A
@@ -480,7 +480,8 @@ One JSON object per line. Field names are a versioned interface.
 | `server`, `tool` | The upstream and the full tool name |
 | `client_request` | Set on the record for an upstream's request to the client: `elicitation`, `sampling` or `roots`. It shares the `request_id` of the call that made it |
 | `decision`, `rule` | `allow` or `deny`, and the rule that decided |
-| `shadow_rule` | The first shadow rule that matched the call or request, which decided nothing. Absent when none did |
+| `shadow_rules` | Every shadow rule that matched the call or request, in file order. They decided nothing. Absent when none did |
+| `shadow_rule` | The first of `shadow_rules`. Use the list: this field alone misses a rule that overlaps an earlier one |
 | `status`, `reason` | `ok`, `tool_error`, `upstream_error`, `timeout`, `denied`, `input_required` (the call waits for the client's answers) or `not_sent` (allowed, but not sent: another request in the same result was denied, or this client cannot receive them); a reason such as `credential_unavailable`, `client_request_denied` or `client_protocol` |
 | `latency_ms` | Time spent in the gateway, including the upstream |
 | `chain` | With `chain_key_file`: the HMAC linking this record to the one before. Always the last field |

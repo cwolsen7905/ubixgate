@@ -8,6 +8,20 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+### Fixed
+
+- Every shadow rule that matches a call is reported. Only the first one was, so a trial
+  rule that overlapped an earlier one could look as if it never matched. Check the counts
+  of any overlapping rules you tried before this release.
+
+### Interface changes
+
+- Audit records gain `shadow_rules`, the list of every match, omitted when empty.
+  `shadow_rule` still holds the first.
+- `ubixgate_shadow_matches_total{rule}` counts every rule that matched, so one call can
+  add to more than one rule's count.
+- `ubixgate policy explain` prints a `shadow:` line for each match.
+
 ### Changed
 
 - The `require-approval` job reads the group's `KELPIE_GITLAB_TOKEN`, the token Kelpie's

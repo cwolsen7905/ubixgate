@@ -4,9 +4,9 @@
 // matches decides. If nothing matches, the call is denied by the built-in rule
 // "default-deny". A rule matches when every field it sets matches.
 //
-// A deny rule with shadow set decides nothing: it is checked on every call, and the first
-// one that matches is reported in Decision.Shadow, so a new rule can be tried against real
-// traffic before it is enforced.
+// A deny rule with shadow set decides nothing: it is checked on every call, and
+// every one that matches is reported in Decision.Shadow, so a new rule can be tried against
+// real traffic before it is enforced and one trial never hides another.
 //
 // Globs use path.Match: "*" matches any run of characters except "/", "?" one
 // character, and "[...]" a character class. Globs match the raw string. An upstream that
@@ -66,7 +66,7 @@ type Decision struct {
 	Effect    Effect
 	Rule      string
 	AuditArgs []string
-	Shadow    string // the shadow rule that would have denied the request, if any
+	Shadow    []string // the shadow rules that would have denied the request, in file order
 }
 
 // Allowed reports whether the decision permits the call.
@@ -181,8 +181,7 @@ func (r *Rules) Decide(_ context.Context, req Request) (Decision, error) {
 	d := r.decide(req)
 	for _, rule := range r.shadow {
 		if rule.decides(req) {
-			d.Shadow = rule.Name
-			break
+			d.Shadow = append(d.Shadow, rule.Name)
 		}
 	}
 	return d, nil
