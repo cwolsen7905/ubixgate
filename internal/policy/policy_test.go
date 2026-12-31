@@ -241,17 +241,17 @@ func TestShadow(t *testing.T) {
 		p            Principal
 		tool         string
 		want         Effect
-		rule, shadow string
+		rule, shadow string // shadow: every match, comma-separated
 	}{
 		{alice, "ticket_create", Allow, "devs", "trial-no-writes"}, // reported, not enforced
 		{alice, "ticket_list", Allow, "devs", ""},
-		{bob, "ticket_create", Allow, "devs", "trial-no-writes"}, // the first shadow match is named
-		{alice, "ticket_delete", Deny, "no-deletes", ""},         // enforced rules still decide
+		{bob, "ticket_create", Allow, "devs", "trial-no-writes,trial-no-bob"}, // one trial does not hide another
+		{alice, "ticket_delete", Deny, "no-deletes", ""},                      // enforced rules still decide
 		{eve, "ticket_create", Deny, DefaultDeny, "trial-no-writes"},
 	}
 	for _, c := range cases {
 		d, _ := r.Decide(context.Background(), Request{Principal: c.p, Server: "tickets", Tool: c.tool})
-		if d.Effect != c.want || d.Rule != c.rule || d.Shadow != c.shadow {
+		if d.Effect != c.want || d.Rule != c.rule || strings.Join(d.Shadow, ",") != c.shadow {
 			t.Errorf("%s %s: got %+v, want %s by %q, shadow %q", c.p.User, c.tool, d, c.want, c.rule, c.shadow)
 		}
 	}

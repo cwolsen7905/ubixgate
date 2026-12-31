@@ -53,7 +53,8 @@ type Record struct {
 	ClientRequest    string         `json:"client_request,omitempty"` // sampling, elicitation or roots; empty for the call itself
 	Decision         string         `json:"decision"`
 	Rule             string         `json:"rule"`
-	ShadowRule       string         `json:"shadow_rule,omitempty"` // a shadow rule that matched; it decided nothing
+	ShadowRule       string         `json:"shadow_rule,omitempty"`  // the first of ShadowRules
+	ShadowRules      []string       `json:"shadow_rules,omitempty"` // every shadow rule that matched; they decided nothing
 	Status           string         `json:"status"`
 	Reason           string         `json:"reason,omitempty"`
 	LatencyMS        int64          `json:"latency_ms"`
@@ -61,6 +62,13 @@ type Record struct {
 	// Chain is set by a chained sink, always as the last field: the HMAC of the previous
 	// record's chain and this line without it. See Verify.
 	Chain string `json:"chain,omitempty"`
+}
+
+// SetShadow records the shadow rules that matched.
+func (r *Record) SetShadow(rules []string) {
+	if len(rules) > 0 {
+		r.ShadowRule, r.ShadowRules = rules[0], rules
+	}
 }
 
 // Redacted is the placeholder for an argument value that is not logged.

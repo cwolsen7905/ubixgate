@@ -121,6 +121,12 @@ policy:
       when: { users: [carol@example.com] }
       server: mine
       tools: [ticket_list]
+    - name: trial-no-carol # overlaps the one above: both must be reported
+      effect: deny
+      shadow: true
+      when: { users: [carol@example.com] }
+      server: mine
+      tools: ["*"]
     - name: trial-no-elicitation
       effect: deny
       shadow: true
@@ -843,7 +849,7 @@ func TestPerUserStdioLimits(t *testing.T) {
 	}
 }
 
-// A shadow rule lets the call through and names itself in the audit record.
+// Shadow rules let the call through, and every one that matches is in the audit record.
 func TestShadowRule(t *testing.T) {
 	e := start(t, nil)
 	carol := e.connect(t, e.token("carol", "personal"), "")
@@ -852,11 +858,14 @@ func TestShadowRule(t *testing.T) {
 	}
 	recs := readAudit(t, e.audit)
 	if len(recs) != 1 || recs[0].Decision != "allow" || recs[0].Rule != "personal-tickets" ||
-		recs[0].ShadowRule != "trial-no-personal-lists" || recs[0].Status != "ok" {
+		recs[0].ShadowRule != "trial-no-personal-lists" || recs[0].Status != "ok" ||
+		!slices.Equal(recs[0].ShadowRules, []string{"trial-no-personal-lists", "trial-no-carol"}) {
 		t.Errorf("audit = %+v", recs)
 	}
-	if got := e.shadowHits(t, "trial-no-personal-lists"); got != 1 {
-		t.Errorf("shadow metric = %d, want 1", got)
+	for _, rule := range recs[0].ShadowRules {
+		if got := e.shadowHits(t, rule); got != 1 {
+			t.Errorf("shadow metric for %s = %d, want 1", rule, got)
+		}
 	}
 }
 
