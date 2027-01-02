@@ -17,6 +17,7 @@ func TestRun(t *testing.T) {
 		out  string
 	}{
 		{[]string{"version"}, 0, "ubixgate dev\n"},
+		{[]string{"--version"}, 0, "ubixgate dev\n"},
 		{nil, 2, ""},
 		{[]string{"nope"}, 2, ""},
 	}
@@ -105,5 +106,83 @@ func TestAuditVerify(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"audit", "verify", "-key", filepath.Join(dir, "missing"), log}, &out, &errb); code != 1 {
 		t.Errorf("missing key: exit %d", code)
+	}
+}
+
+func TestShadowReport(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "audit.jsonl")
+	conf := filepath.Join(dir, "gate.yaml")
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(conf, `
+public_url: http://127.0.0.1:8080/mcp
+listen: 127.0.0.1:8080
+identity: { mode: static, tokens: [{ token: 0123456789abcdef, user: me }] }
+upstreams: [{ name: files, transport: stdio, command: [x] }]
+audit: { sink: file, path: "`+filepath.ToSlash(log)+`" }
+policy:
+  rules:
+    - { name: no-deletes, effect: deny, shadow: true, server: "*", tools: ["*_delete"] }
+    - { name: no-typos, effect: deny, shadow: true, server: "*", tools: ["*_remvoe"] }
+`)
+	rec := func(day, user, decision, shadow string) string {
+		return `{"time":"2027-01-` + day + `T12:00:00Z","request_id":"1","user":"` + user +
+			`","tool":"files__doc_delete","decision":"` + decision + `","rule":"r","status":"ok","latency_ms":1` + shadow + "}\n"
+	}
+	write(log, rec("02", "ann", "allow", `,"shadow_rule":"no-deletes"`)+ // before shadow_rules existed
+		rec("04", "bob", "allow", `,"shadow_rule":"old-trial","shadow_rules":["old-trial","no-deletes"]`)+
+		rec("05", "bob", "allow", `,"shadow_rule":"no-deletes","shadow_rules":["no-deletes"]`)+
+		rec("06", "mallory", "deny", `,"shadow_rule":"no-deletes","shadow_rules":["no-deletes"]`)+
+		rec("07", "ann", "allow", "")+
+		`{"level":"INFO","msg":"connected"}`+"\n"+`{"time":"2027-01-0`)
+
+	report := func(stdin string, args ...string) (int, string) {
+		var out, errb bytes.Buffer
+		code := shadowReport(append([]string{"-config", conf}, args...), strings.NewReader(stdin), &out, &errb)
+		return code, out.String() + errb.String()
+	}
+	has := func(got string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("report lacks %q:\n%s", w, got)
+			}
+		}
+	}
+
+	code, got := report("")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, got)
+	}
+	has(got, "Audit records: 5,", "(2 other lines skipped)",
+		"no-deletes\n  matched 4", "would have blocked 3, refused by another rule anyway 1", "Note: 1 of these",
+		"       2  bob  files__doc_delete\n       1  ann  files__doc_delete\n",
+		"no-typos\n  never matched",
+		"old-trial (not a shadow rule in this config)\n  matched 1")
+	if strings.Contains(got, "mallory") {
+		t.Errorf("a call that was refused anyway is not one the rule would block:\n%s", got)
+	}
+
+	_, got = report("", "-since", "2027-01-05T00:00:00Z")
+	has(got, "Audit records: 3,", "no-deletes\n  matched 2", "would have blocked 1")
+	_, got = report(rec("08", "zoe", "allow", `,"shadow_rules":["no-deletes"]`), "-")
+	has(got, "Audit records: 1,", "zoe")
+	if strings.Contains(got, "Note:") {
+		t.Errorf("no old records were read:\n%s", got)
+	}
+	// Rotated logs are read together.
+	_, got = report("", log, log)
+	has(got, "Audit records: 10,", "matched 8")
+
+	if code, _ = report("", "-since", "yesterday"); code != 2 {
+		t.Errorf("a bad -since: exit %d, want 2", code)
+	}
+	if code, _ = report("", filepath.Join(dir, "absent")); code != 1 {
+		t.Errorf("a missing file: exit %d, want 1", code)
 	}
 }

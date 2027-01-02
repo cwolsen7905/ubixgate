@@ -3,14 +3,17 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +36,8 @@ commands:
                        print the decision and the rule that made it, offline
   audit verify [-config FILE] [-key KEYFILE] [-from CHAIN] [AUDIT_FILE]
                        check a chained audit log; name the first broken line
+  audit shadow [-config FILE] [-since DATE] [AUDIT_FILE]...
+                       report what each shadow rule would have blocked ("-" reads stdin)
   version              print the version
 `
 
@@ -46,7 +51,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
-	case "version":
+	case "version", "-version", "--version":
 		fmt.Fprintf(stdout, "ubixgate %s\n", version.Version)
 		return 0
 	case "help", "-h", "--help":
@@ -70,11 +75,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return explain(args[2:], stdout, stderr)
 	case "audit":
-		if len(args) < 2 || args[1] != "verify" {
-			fmt.Fprint(stderr, usage)
-			return 2
+		switch {
+		case len(args) > 1 && args[1] == "verify":
+			return verifyAudit(args[2:], stdout, stderr)
+		case len(args) > 1 && args[1] == "shadow":
+			return shadowReport(args[2:], os.Stdin, stdout, stderr)
 		}
-		return verifyAudit(args[2:], stdout, stderr)
+		fmt.Fprint(stderr, usage)
+		return 2
 	case "serve":
 		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 		fs.SetOutput(stderr)
@@ -219,6 +227,106 @@ func verifyAudit(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "%s: ok, %d records\nlast chain: %s\n", logFile, n, last)
 	fmt.Fprintln(stdout, "Lines removed from the end cannot be detected here: compare the last chain with a copy kept elsewhere.")
+	return 0
+}
+
+// shadowReport says what enforcing each shadow rule would have changed, from audit logs.
+// A rule in the config that never matched is listed too: it may be misspelled. Exit
+// status: 0 reported, 1 a file could not be read, 2 usage.
+func shadowReport(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("audit shadow", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	path := fs.String("config", "ubixgate.yaml", "config file, for the rules and audit.path")
+	rep := audit.Shadow{Rules: map[string]*audit.ShadowHits{}}
+	fs.Func("since", "leave out records before this date or time (2006-01-02, or RFC 3339)", func(s string) (err error) {
+		if rep.Since, err = time.ParseInLocation(time.DateOnly, s, time.Local); err != nil {
+			rep.Since, err = time.Parse(time.RFC3339, s)
+		}
+		return err
+	})
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	files := fs.Args()
+	if len(files) == 0 {
+		if cfg.Audit.Path == "" {
+			fmt.Fprintln(stderr, "ubixgate: the config has no audit.path; name the audit file, or - for stdin")
+			return 2
+		}
+		files = []string{cfg.Audit.Path}
+	}
+	for _, name := range files {
+		in := stdin
+		if name != "-" {
+			f, err := os.Open(name)
+			if err != nil {
+				fmt.Fprintln(stderr, "ubixgate:", err)
+				return 1
+			}
+			defer f.Close()
+			in = f
+		}
+		if err := rep.Read(in); err != nil {
+			fmt.Fprintf(stderr, "ubixgate: %s: %v\n", name, err)
+			return 1
+		}
+	}
+
+	const day = "2006-01-02 15:04"
+	fmt.Fprintf(stdout, "Audit records: %d", rep.Records)
+	if rep.Records > 0 {
+		fmt.Fprintf(stdout, ", %s to %s", rep.First.Local().Format(day), rep.Last.Local().Format(day))
+	}
+	if rep.Skipped > 0 {
+		fmt.Fprintf(stdout, " (%d other lines skipped)", rep.Skipped)
+	}
+	fmt.Fprintln(stdout)
+	if rep.Old > 0 {
+		fmt.Fprintf(stdout, "Note: %d of these are from before 0.4, which recorded only the first shadow rule to match. A rule that overlaps an earlier one may be undercounted.\n", rep.Old)
+	}
+	var names []string
+	for _, r := range cfg.Policy.Rules {
+		if r.Shadow {
+			names = append(names, r.Name)
+		}
+	}
+	if len(names) == 0 {
+		fmt.Fprintln(stdout, "The config has no shadow rules.")
+	}
+	current := len(names)
+	for _, name := range slices.Sorted(maps.Keys(rep.Rules)) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for i, name := range names {
+		note := ""
+		if i >= current {
+			note = " (not a shadow rule in this config)"
+		}
+		h := rep.Rules[name]
+		if h == nil {
+			fmt.Fprintf(stdout, "\n%s%s\n  never matched: not used yet, or the rule does not say what you meant\n", name, note)
+			continue
+		}
+		blocked := 0
+		for _, n := range h.Blocks {
+			blocked += n
+		}
+		fmt.Fprintf(stdout, "\n%s%s\n  matched %d, last %s\n  would have blocked %d, refused by another rule anyway %d\n",
+			name, note, h.Matches, h.Last.Local().Format(day), blocked, h.Matches-blocked)
+		callers := slices.SortedFunc(maps.Keys(h.Blocks), func(a, b audit.Caller) int {
+			return cmp.Or(h.Blocks[b]-h.Blocks[a], strings.Compare(a.User, b.User), strings.Compare(a.Tool, b.Tool))
+		})
+		for _, c := range callers {
+			fmt.Fprintf(stdout, "  %6d  %s  %s\n", h.Blocks[c], c.User, c.Tool)
+		}
+	}
 	return 0
 }
 

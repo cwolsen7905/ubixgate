@@ -5,7 +5,7 @@ Guidance for Claude Code (or any AI session) working in this repository.
 ## Where things stand
 
 uBixGate is an MCP gateway in Go, in public beta: the latest release is
-`v0.3.0-beta.2`. The README says what it does and its "Limits of this beta" table says
+`v0.4.0-beta.1`. The README says what it does and its "Limits of this beta" table says
 what it does not. The vision, requirements,
 design and roadmap are kept by the maintainer outside this repo. A session's brief carries
 what it needs from them.
@@ -32,7 +32,7 @@ targets, `make dist` their archives and `SHA256SUMS`.
 
 | Package | Job |
 |---|---|
-| `cmd/ubixgate` | `serve`, `check` (validate a config), `version` |
+| `cmd/ubixgate` | `serve`, `check` (validate a config), `policy explain`, `audit verify`, `audit shadow`, `version` |
 | `internal/config` | Load and validate the YAML (unknown keys are errors); SIGHUP reload |
 | `internal/identity` | JWT and static-token validation, claims to a `Principal`, protected resource metadata |
 | `internal/policy` | Rule matching, catalog filtering, the `Decider` interface |
@@ -43,7 +43,7 @@ targets, `make dist` their archives and `SHA256SUMS`.
 | `internal/audit` | Record type, redaction, JSON-lines sink |
 | `internal/ops` | `/healthz`, `/readyz`, `/metrics`, `slog` setup |
 | `test/` | Integration tests with an in-process fake IdP, fake Vault and fake upstreams; real HashiCorp Vault, Valkey and Keycloak runs in CI (`bin/ci/`) |
-| `examples/` | The demo: compose file, demo IdP, fake upstream, `demo.sh` |
+| `examples/` | `local/`: the quick start's config. The demo: compose file, demo IdP, fake upstream, `demo.sh` |
 
 Rules for the code:
 

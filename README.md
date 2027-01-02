@@ -13,7 +13,7 @@ questions:
 | Where does the upstream's credential come from? | Vault, read at call time. The agent never holds it |
 | What did they do? | One JSON audit line per call: who, which tool, the decision, the rule that made it |
 
-**Status: beta (`0.3.0-beta.2`).** It works end to end and is tested,
+**Status: beta (`0.4.0-beta.1`).** It works end to end and is tested,
 but it has had **no independent security review**, and its config format, audit fields
 and metrics may still change between betas. Read [What it does not protect against](#what-it-does-not-protect-against)
 before putting it in front of anything that matters.
@@ -62,6 +62,15 @@ For each `tools/call`, in one place:
 
 `tools/list` runs authentication and the policy too: each caller gets only the tools some
 rule would let them call, marked `cacheScope: private` so clients do not share the list.
+
+## Start here
+
+| You want to | Go to |
+|---|---|
+| Put it in front of an MCP server you already use, on your own machine, with no Vault or identity provider | [docs/quickstart.md](docs/quickstart.md) |
+| See everything working together: two users, Vault, denials and the audit log | [Try it in five minutes](#try-it-in-five-minutes), below |
+| Run it for a team | [Configure](#configure), then the [Helm chart](deploy/charts/ubixgate/README.md) |
+| Ask something, or report what happened when you tried it | [Issues](https://github.com/ubixsys/ubixgate/issues). For a vulnerability, [SECURITY.md](SECURITY.md) |
 
 ## Try it in five minutes
 
@@ -385,7 +394,7 @@ policy:
 ### Trying a rule before enforcing it
 
 A new deny rule can be tried on real traffic first. Mark it `shadow: true`, reload, and
-read what it would have stopped:
+ask what it would have stopped. For example:
 
 ```yaml
     - name: no-deletes-yet
@@ -396,12 +405,25 @@ read what it would have stopped:
 ```
 
 ```sh
-$ jq -c 'select(.shadow_rules // [] | index("no-deletes-yet")) | {user, tool, rule}' audit.jsonl
+$ ubixgate audit shadow -config ubixgate.yaml
+Audit records: 412, 2027-01-04 09:12 to 2027-01-11 17:40
+
+no-deletes-yet
+  matched 5, last 2027-01-11 16:02
+  would have blocked 4, refused by another rule anyway 1
+       3  alice  tickets__ticket_delete
+       1  carol  tickets__ticket_delete
 ```
 
+It reads the config's audit file, or the files you name (rotated ones together), or stdin
+as `-`, which suits a pod's log: `kubectl logs deploy/ubixgate | ubixgate audit shadow
+-config ubixgate.yaml -`. After you change a rule, `-since 2027-01-11` leaves out what the
+old version matched. A rule that never matched is listed too: it may be misspelled, or its
+day may not have come yet. `policy explain` tells you which.
+
 When the list holds only calls you mean to stop, delete the `shadow` line and reload. A
-call a shadow rule matches is still decided by the other rules, so a shadow rule can
-report a call that `default-deny` refused anyway. To see what a whole new policy would
+call a shadow rule matches is still decided by the other rules, which is why some of its
+matches were refused anyway. To see what a whole new policy would
 deny before turning it on, the same works with every deny rule in shadow and a temporary
 allow rule for the tools in use.
 
@@ -519,6 +541,7 @@ name). They are counted in `ubixgate_auth_failures_total` and logged.
 make build                                   # bin/ubixgate
 bin/ubixgate check ubixgate.yaml
 bin/ubixgate audit verify -config ubixgate.yaml   # with audit.chain_key_file set
+bin/ubixgate audit shadow -config ubixgate.yaml   # what trial deny rules would have blocked
 bin/ubixgate policy explain -user alice@example.com -groups developers -tool tickets__ticket_list
 bin/ubixgate serve -config ubixgate.yaml     # -log-level debug for more
 docker build -t ubixgate .                   # distroless, non-root; or use the released
@@ -642,7 +665,7 @@ Built on the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sd
 other direct dependencies are a YAML parser, the Prometheus client and the OpenTelemetry
 SDK with its OTLP/HTTP exporter; JWT validation uses the standard library.
 
-Releases and versioning: [docs/RELEASING.md](docs/RELEASING.md),
+To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md). Releases and versioning: [docs/RELEASING.md](docs/RELEASING.md),
 [docs/VERSIONING.md](docs/VERSIONING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## License
