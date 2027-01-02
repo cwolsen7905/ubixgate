@@ -1,0 +1,30 @@
+name: Something does not work
+description: A bug, a confusing error, or a page in the docs that is wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Remove tokens, internal hostnames and people's names before you paste anything.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `ubixgate version`
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: The relevant part of your config
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines or the audit record
+      render: text

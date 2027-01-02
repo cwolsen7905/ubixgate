@@ -1,0 +1,27 @@
+name: I tried it with...
+description: A report of an identity provider, MCP server or client, whether it worked or not
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Remove tokens, internal hostnames and people's names before you paste anything.
+  - type: input
+    id: with
+    attributes:
+      label: What did you try it with?
+      description: For example an identity provider, an MCP server or a client, with its version
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did it work?
+      options: ["Yes", "Partly", "No"]
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What should the next person know?
+      description: Settings that mattered, surprises, and the uBixGate version
+    validations:
+      required: true

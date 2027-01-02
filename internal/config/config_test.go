@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
@@ -147,3 +148,18 @@ func TestForwardGroupsPick(t *testing.T) {
 
 // xchg is an exchange credential, in place of a credential path.
 const xchg = "catalog_path: c\n      exchange: { token_url: https://idp/token, audience: api, client_id: gw, client_secret: { path: v, field: s } }"
+
+// The quick start's config must not start with its placeholder token, and must be valid
+// once that is replaced.
+func TestLocalExample(t *testing.T) {
+	b, err := os.ReadFile("../../examples/local/gateway.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(b); err == nil || !strings.Contains(err.Error(), "at least 16 characters") {
+		t.Errorf("the placeholder token should be refused, got %v", err)
+	}
+	if _, err := Parse(bytes.ReplaceAll(b, []byte("REPLACE-ME"), []byte("0123456789abcdef"))); err != nil {
+		t.Error(err)
+	}
+}

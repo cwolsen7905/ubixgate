@@ -8,14 +8,34 @@ interface is listed under **Interface changes** in the release that makes it.
 
 ## [Unreleased]
 
+## [0.4.0-beta.1] - 2027-01-01
+
+Easier to try, and easier to trust a rule before you enforce it. The minor number moves
+because this beta adds a command. Existing configs keep working unchanged. If you try deny
+rules in shadow mode, upgrade: a rule that overlapped an earlier one was undercounted.
+
+### Added
+
+- `ubixgate audit shadow` reports what each shadow rule would have blocked, by user and
+  tool, from the audit log. It separates calls the rule would have stopped from ones another
+  rule refused anyway, and lists rules that never matched.
+- A [quick start](docs/quickstart.md) for putting the gateway in front of an MCP server you
+  already use, on your own machine, with no Vault or identity provider, and its config,
+  `examples/local/gateway.yaml`.
+- `SECURITY.md`, `CONTRIBUTING.md` and issue forms, including one for reporting what you
+  tried the gateway with.
+
 ### Fixed
 
 - Every shadow rule that matches a call is reported. Only the first one was, so a trial
   rule that overlapped an earlier one could look as if it never matched. Check the counts
   of any overlapping rules you tried before this release.
+- `ubixgate --version` prints the version; it was an unknown command.
+- A binary built with `go install` reports its module version instead of `dev`.
 
 ### Interface changes
 
+- CLI: `ubixgate audit shadow`, and `--version` as another way to say `version`.
 - Audit records gain `shadow_rules`, the list of every match, omitted when empty.
   `shadow_rule` still holds the first.
 - `ubixgate_shadow_matches_total{rule}` counts every rule that matched, so one call can

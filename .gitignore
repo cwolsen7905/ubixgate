@@ -5,3 +5,6 @@ dist/
 demo-output.txt
 hashicorp-vault-output.txt
 valkey-output.txt
+.DS_Store
+/audit.jsonl
+/ubixgate.yaml

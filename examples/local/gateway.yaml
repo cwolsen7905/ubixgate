@@ -1,0 +1,38 @@
+# uBixGate in front of MCP servers you already use, on your own machine. No Vault and no
+# identity provider. Walkthrough: docs/quickstart.md
+#
+# Not for a shared or reachable host: static tokens are refused off loopback.
+listen: "127.0.0.1:8080"
+public_url: http://127.0.0.1:8080/mcp
+
+identity:
+  mode: static
+  tokens:
+    # Make your own: openssl rand -hex 24. Shorter than 16 characters is refused, so this
+    # file does not start until you do.
+    - { token: REPLACE-ME, user: me, client: claude-code }
+
+upstreams:
+  - name: files                  # tools become files__...
+    transport: stdio
+    # The command your agent runs today, as a list. Use a full path for anything of your own.
+    command: [npx, -y, "@modelcontextprotocol/server-filesystem", /path/to/a/folder]
+    # The server gets PATH and HOME and what you list here, nothing else you have exported.
+    # env: { SOME_SETTING: "value" }
+
+audit: { sink: file, path: ./audit.jsonl }   # relative to where you start the gateway
+
+policy:
+  rules:
+    # Blocks nothing yet: see what it would have blocked with `ubixgate audit shadow`.
+    - name: no-writes
+      effect: deny
+      shadow: true
+      server: "*"
+      tools: ["write_*", "edit_*", "move_*"]
+
+    - name: me-everything
+      effect: allow
+      when: { users: [me] }
+      server: "*"
+      tools: ["*"]
